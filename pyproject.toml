@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "espruino-test"
+version = "0.1.0"
+description = "Hardware-in-the-loop test runner and tooling for Espruino on ESP32-family targets"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "pyserial>=3.5",
+]
+
+[project.scripts]
+espruino-test = "espruino_test.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["tools"]
