@@ -1,21 +1,24 @@
 # Suggested GitHub Issue Draft
 
-**Suggested Title**: `ESP32 (IDF5): Non-PSRAM boards leave GPIO16/GPIO17 actively driven (80 MHz SPICLK on D17) after boot`
+`ESP32 (IDF5): Non-PSRAM boards leave GPIO16/GPIO17 actively driven (80 MHz SPICLK on D17) after boot`
 
 ---
 
 ## Summary & Root Cause
 
-During regression testing of recent ESP32 IDF5 changes (`bb82f7d10` / `dab1a4450` vs. `6e717dea0`), our non-PSRAM ESP32-WROOM board failed an ADC floor check because our test harness uses `D16`/`D17` alongside the `D34` SPI ADC peripheral, and an unexpected 80 MHz clock on `D17` caused electrical interference on `analogRead(D34)` until JavaScript touched `D17`.
+During regression testing of recent ESP32 optimisation changes (`bb82f7d10` / `dab1a4450` vs. `6e717dea0`), my non-PSRAM ESP32-WROOM board failed an ADC floor check on a test harness that uses D16/D17 (SPI CS pins) alongside the D34 ADC input.  
+An unexpected 80 MHz clock on `D17` caused electrical interference on `analogRead(D34)` until JavaScript touched `D17`.
 
-Classic `ESP32` builds enable `CONFIG_SPIRAM=y` + `CONFIG_SPIRAM_IGNORE_NOTFOUND=y` so one firmware image works on both PSRAM (WROVER, where `GPIO16–17` are reserved for PSRAM) and non-PSRAM (WROOM, where `GPIO16–17` / `RX2`–`TX2` are normal user pins) boards. On non-PSRAM boards, ESP-IDF routes and enables **`GPIO16`** (`SPICS1`) and **`GPIO17`** (`SPICLK`) *before* probing PSRAM, then returns without disconnecting them when no PSRAM is found — and `jshPinDefaultPullup()` skips `GPIO16–17` unconditionally. Commit `dab1a4450` (`CONFIG_ESPTOOLPY_FLASHFREQ_80M=y`, `CONFIG_SPIRAM_SPEED_80M=y`, max drive `FUN_DRV=3`) makes `D17` continuously drive an 80 MHz clock after boot and `reset()` until user code reconfigures `D17`. (`ESP32C3` has no PSRAM and `ESP32S3` uses internal `GPIO30`, so only classic `ESP32` is affected.)
+Classic `ESP32` builds now enable `CONFIG_SPIRAM=y` + `CONFIG_SPIRAM_IGNORE_NOTFOUND=y` so one firmware image works on both PSRAM (WROVER, where `GPIO16–17` are reserved for PSRAM) and non-PSRAM (WROOM, where `GPIO16–17` / `RX2`–`TX2` are normal user pins) boards. 
 
-**References:**
-- **ESP-IDF v5.5.3 `components/esp_psram/esp32/esp_psram_impl_quad.c`**: connects `SPICS1_OUT_IDX` (`6`) to `GPIO16` (L793) and `SPICLK_OUT_IDX` (`0`, 80 MHz / `FUN_DRV=3`) to `GPIO17` (L772, L952), enables outputs in `psram_gpio_config()` (L978), probes `psram_read_id()` (L982), and returns `ESP_ERR_NOT_SUPPORTED` (L991) without tearing down `GPIO16`/`GPIO17`.
-- **ESP-IDF v5.5.3 `components/esp_psram/system_layer/esp_psram.c`** (L206–L213): `CONFIG_SPIRAM_IGNORE_NOTFOUND` bails out cleanly without releasing those pins.
-- **Espruino [`targets/esp32/jshardware.c`](https://github.com/espruino/Espruino/blob/master/targets/esp32/jshardware.c)** (`jshPinDefaultPullup()`, L162–L168): skips `16–17` unconditionally even when no PSRAM is present (`targets/esp32/IDF5/sdkconfig.defaults.esp32` L17–L40).
+On non-PSRAM boards, ESP-IDF startup routes and enables **`GPIO16`** (`SPICS1`) and **`GPIO17`** (`SPICLK`) *before* probing PSRAM, then returns without disconnecting them when no PSRAM is found.  
 
----
+Currently the ESP32 target's `jshPinDefaultPullup()` skips `GPIO16–17` unconditionally. 
+
+Commit dab1a4450 (CONFIG_ESPTOOLPY_FLASHFREQ_80M=y, CONFIG_SPIRAM_SPEED_80M=y, which selects FUN_DRV=3 max drive in ESP-IDF) makes D17 continuously drive an 80 MHz clock after boot and `reset()` until user code reconfigures `D17`. 
+
+(`ESP32C3` has no PSRAM and `ESP32S3` uses internal `GPIO30`, so only classic `ESP32` is affected.)
+
 
 ## Minimal Web IDE Reproducer
 
@@ -41,6 +44,8 @@ show16_17("after pinMode:");
 after boot:    D16 func=0x6 en=1 D17 func=0x0 en=1
 after pinMode: D16 func=0x406 en=0 D17 func=0x400 en=0
 ```
+
+After boot, both pins are actively driven as SPI outputs (en=1, 0x6 = SPICS1, 0x0 = SPICLK). Calling pinMode(..., "input") switches them back to GPIO inputs (en=0), turning off both outputs and stopping the 80 MHz clock on D17.
 
 ---
 
@@ -76,3 +81,9 @@ Release `GPIO16–17` in `jshPinDefaultPullup()` only when no external SPIRAM is
 - **4 MB PSRAM WROVER**: `psramSize=4,192,060` (`jsvars=16383`), `D16 en=1` / `D17 en=1` untouched across boot and `reset()`, 128 KB PSRAM `Uint8Array` R/W verified (`0x3F8028AC`), all 4 core tests pass.
 
 If this looks good, happy to open a PR.
+
+
+**References:**
+- **ESP-IDF v5.5.3 [`components/esp_psram/esp32/esp_psram_impl_quad.c`](https://github.com/espressif/esp-idf/blob/v5.5.3/components/esp_psram/esp32/esp_psram_impl_quad.c#L950-L993)**: connects `SPICS1_OUT_IDX` (`6`) to `GPIO16` (L793) and `SPICLK_OUT_IDX` (`0`, 80 MHz / `FUN_DRV=3`) to `GPIO17` (L772, L952), enables outputs in `psram_gpio_config()` (L978), probes `psram_read_id()` (L982), and returns `ESP_ERR_NOT_SUPPORTED` (L991) without tearing down `GPIO16`/`GPIO17`.
+- **ESP-IDF v5.5.3 [`components/esp_psram/system_layer/esp_psram.c`](https://github.com/espressif/esp-idf/blob/v5.5.3/components/esp_psram/system_layer/esp_psram.c#L206-L213)** (L206–L213): `CONFIG_SPIRAM_IGNORE_NOTFOUND` bails out cleanly without releasing those pins.
+- **Espruino [`targets/esp32/jshardware.c`](https://github.com/espruino/Espruino/blob/master/targets/esp32/jshardware.c)** (`jshPinDefaultPullup()`, L162–L168): skips `16–17` unconditionally even when no PSRAM is present (`targets/esp32/IDF5/sdkconfig.defaults.esp32` L17–L40).
