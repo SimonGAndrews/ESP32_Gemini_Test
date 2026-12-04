@@ -25,6 +25,7 @@ from .orchestrator import (
     REPO_ROOT,
     discover_tests,
     load_target_mode,
+    resolve_target_config_path,
     run_suite_on_session,
 )
 from .protocol import parse_output
@@ -91,8 +92,13 @@ def _cmd_export(args: argparse.Namespace) -> int:
 
     target_config = None
     if args.target_config:
-        cfg_path = Path(args.target_config)
-        target_config = json.loads(cfg_path.read_text(encoding="utf-8"))
+        try:
+            cfg_path = resolve_target_config_path(args.target_config)
+            mode_cfg = load_target_mode(cfg_path, args.mode)
+            target_config = mode_cfg.to_bench_payload()
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
 
     bundled = bundle_test(
         test_path=test_path,
@@ -183,8 +189,13 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
     target_config = None
     if args.target_config:
-        cfg_path = Path(args.target_config)
-        target_config = json.loads(cfg_path.read_text(encoding="utf-8"))
+        try:
+            cfg_path = resolve_target_config_path(args.target_config)
+            mode_cfg = load_target_mode(cfg_path, args.mode)
+            target_config = mode_cfg.to_bench_payload()
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
 
     if is_raw:
         payload = script_path.read_text(encoding="utf-8")
@@ -319,7 +330,8 @@ def _cmd_suite(args: argparse.Namespace) -> int:
     target_mode = None
     if args.target_config:
         try:
-            target_mode = load_target_mode(Path(args.target_config), args.mode)
+            cfg_path = resolve_target_config_path(args.target_config)
+            target_mode = load_target_mode(cfg_path, args.mode)
         except (OSError, ValueError, json.JSONDecodeError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
@@ -407,6 +419,31 @@ def _cmd_compare(args: argparse.Namespace) -> int:
     return 1 if diff["regressions"] else 0
 
 
+def _cmd_modes(args: argparse.Namespace) -> int:
+    try:
+        cfg_path = resolve_target_config_path(args.target)
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    print(f"Target: {data.get('name', cfg_path.stem)} ({data.get('description', '')})")
+    print(f"Boards: {', '.join(data.get('board_ids', []))}")
+    if data.get("console"):
+        print(f"Console: {data['console']}")
+    print()
+    default_mode = data.get("default_mode")
+    for mode_name, mode_data in data.get("modes", {}).items():
+        tag = " [default]" if mode_name == default_mode else ""
+        legacy = mode_data.get("legacy_name")
+        legacy_str = f" ({legacy})" if legacy else ""
+        caps = ", ".join(mode_data.get("capabilities", []))
+        print(f"Mode: {mode_name}{tag}{legacy_str}")
+        print(f"  Capabilities: {caps}")
+        print(f"  Silkscreen selectors: {mode_data.get('selectors', 'none')}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="espruino-test",
@@ -425,8 +462,11 @@ def build_parser() -> argparse.ArgumentParser:
     export_p.add_argument("--prelude", help="Override path to shared JS prelude.")
     export_p.add_argument(
         "--target-config",
-        help="Optional JSON target/harness pin-map config to embed as BENCH_TARGET.",
+        "--target",
+        dest="target_config",
+        help="Target profile name (e.g. esp32_v1) or JSON path to embed as BENCH_TARGET.",
     )
+    export_p.add_argument("--mode", help="Harness mode inside --target-config.")
     export_p.add_argument(
         "--raw",
         action="store_true",
@@ -469,7 +509,13 @@ def build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--raw", action="store_true", help="Upload script verbatim without prelude.")
     run_p.add_argument("--modular", action="store_true", help="Force modular prelude bundling.")
     run_p.add_argument("--prelude", help="Override path to shared JS prelude.")
-    run_p.add_argument("--target-config", help="Optional JSON target/harness pin-map config.")
+    run_p.add_argument(
+        "--target-config",
+        "--target",
+        dest="target_config",
+        help="Target profile name (e.g. esp32_v1) or JSON path.",
+    )
+    run_p.add_argument("--mode", help="Harness mode inside --target-config.")
     run_p.add_argument(
         "--no-compact",
         action="store_true",
@@ -522,7 +568,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Serial port path (auto-selected when exactly one board is connected).",
     )
     suite_p.add_argument("--baud", type=int, default=115200, help="Serial baud rate.")
-    suite_p.add_argument("--target-config", help="Target profile JSON under bench/targets/.")
+    suite_p.add_argument(
+        "--target-config",
+        "--target",
+        dest="target_config",
+        help="Target profile name (e.g. esp32_v1) or JSON path under bench/targets/.",
+    )
     suite_p.add_argument("--mode", help="Harness mode inside --target-config.")
     suite_p.add_argument("--prelude", help="Override path to shared JS prelude.")
     suite_p.add_argument(
@@ -572,6 +623,14 @@ def build_parser() -> argparse.ArgumentParser:
     cmp_p.add_argument("candidate", help="Candidate suite JSON report path.")
     cmp_p.add_argument("--md-out", help="Write comparison Markdown to file instead of stdout.")
     cmp_p.set_defaults(func=_cmd_compare)
+
+    # modes
+    modes_p = subparsers.add_parser(
+        "modes",
+        help="Display silkscreen jumper/selector checklists and capabilities for a target profile.",
+    )
+    modes_p.add_argument("target", help="Target profile name (e.g. esp32_v1, esp32_c3_v1) or JSON path.")
+    modes_p.set_defaults(func=_cmd_modes)
 
     return parser
 

@@ -11,4 +11,4 @@ Each investigation lives in its own self-contained folder: `investigations/<area
 
 | ID | Area | Summary | Status | Espruino Branch / Upstream | Folder |
 |---|---|---|---|---|---|
-| — | — | *(No investigations opened yet)* | — | — | — |
+| `ONEWIRE-001` | `onewire` | Classic ESP32 `OneWire.search()` drops and addressed DS18B20/DS2413 read CRC/status corruption under repeated operations | `Reproduced` (deferred) | Baseline `6e717dea0` (`2v29.574`) | [`onewire/esp32-timing/`](onewire/esp32-timing/README.md) |

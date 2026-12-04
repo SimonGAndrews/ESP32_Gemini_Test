@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "name": "esp32_c3_v1",
+  "description": "ESP32-C3-DevKitC-02 on V1 selector wirewrap harness",
+  "board_ids": ["ESP32C3", "ESP32C3_IDF5", "ESP32C3_IDF4"],
+  "console": "Board USB-UART (UART0 on D20/D21) or harness native USB-Serial-JTAG (D18/D19)",
+  "default_mode": "gpio",
+  "modes": {
+    "gpio": {
+      "legacy_name": "C3_BASELINE_GPIO",
+      "selectors": "D1=LOOP_A_OUT (a2-b2), D2=LOOP_A_IN (a2-b2), D3=LOOP_B_OUT (a2-b2), D4=LOOP_B_IN (a2-b2), D0=open, D10=open, D8=open, SEL_UART0_UART1 (J10)=open, JP1/JP12=open",
+      "capabilities": ["bare", "gpio", "uart_loop"],
+      "pins": {
+        "GPIO_LOOP_A_OUT": "D1",
+        "GPIO_LOOP_A_IN": "D2",
+        "GPIO_LOOP_B_OUT": "D3",
+        "GPIO_LOOP_B_IN": "D4",
+        "UART_LOOP_TX": "D3",
+        "UART_LOOP_RX": "D4"
+      },
+      "devices": {
+        "UART_LOOP_PORT": "Serial2"
+      }
+    },
+    "analog": {
+      "legacy_name": "C3_ANALOG_PWM",
+      "selectors": "D0=ADC_IN (a2-b2), D8 (SEL_D08)=closed (after safe boot), SEL_UART0_UART1 (J10)=open, JP1/JP12=open",
+      "capabilities": ["bare", "analog"],
+      "pins": {
+        "PWM_OUT": "D8",
+        "ADC_IN": "D0"
+      },
+      "devices": {}
+    },
+    "bus_spi_i2c": {
+      "legacy_name": "C3_BUS_SPI_I2C",
+      "selectors": "D1=I2C_SDA (a1-b1), D2=I2C_FB (a1-b1), D3=SPI_MISO (a1-b1), D4=I2C_SCL (a1-b1), D10=I2C_INT (a1-b1), D0=ADC_IN (a2-b2), D8 (SEL_D08)=closed (after safe boot), SEL_UART0_UART1 (J10)=open, JP1/JP12=open",
+      "capabilities": ["bare", "analog", "i2c", "spi"],
+      "pins": {
+        "PWM_OUT": "D8",
+        "ADC_IN": "D0",
+        "I2C_SDA": "D1",
+        "I2C_SCL": "D4",
+        "I2C_FB": "D2",
+        "I2C_INT": "D10",
+        "SPI_MISO": "D3",
+        "SPI_MOSI": "D5",
+        "SPI_SCK": "D6",
+        "SPI_CS_ADC": "D7"
+      },
+      "devices": {
+        "I2C_PORT": "I2C1",
+        "SPI_PORT": "SPI1",
+        "MCP23008_ADDR": 32,
+        "MCP3008_CH": 0
+      }
+    },
+    "spi_flash": {
+      "legacy_name": "C3_SPI_FLASH_EXTENDED",
+      "selectors": "D1=I2C_SDA (a1-b1), D2=I2C_FB (a1-b1), D3=SPI_MISO (a1-b1), D4=I2C_SCL (a1-b1), D10=SPI_FLASH_CS (a2-b2), D0=ADC_IN (a2-b2), D8 (SEL_D08)=closed (after safe boot), SEL_UART0_UART1 (J10)=open, JP1/JP12=open",
+      "capabilities": ["bare", "analog", "spi", "spi_flash"],
+      "pins": {
+        "PWM_OUT": "D8",
+        "ADC_IN": "D0",
+        "SPI_MISO": "D3",
+        "SPI_MOSI": "D5",
+        "SPI_SCK": "D6",
+        "SPI_CS_ADC": "D7",
+        "SPI_CS_FLASH": "D10"
+      },
+      "devices": {
+        "SPI_PORT": "SPI1",
+        "MCP3008_CH": 0
+      }
+    },
+    "onewire": {
+      "legacy_name": "C3_ONEWIRE",
+      "selectors": "D0=ONEWIRE_DQ (a1-b1), D8 (SEL_D08)=open, SEL_UART0_UART1 (J10)=open, JP1/JP12=open",
+      "capabilities": ["bare", "onewire"],
+      "pins": {
+        "ONEWIRE_DQ": "D0"
+      },
+      "devices": {
+        "DS18B20_MIN_COUNT": 2
+      }
+    }
+  }
+}

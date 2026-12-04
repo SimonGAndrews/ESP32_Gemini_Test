@@ -55,6 +55,25 @@ var T = (function () {
     else fail(check, extra);
   }
 
+  function pin(nodeName) {
+    if (typeof BENCH_TARGET === "undefined" || !BENCH_TARGET || !BENCH_TARGET.pins) return null;
+    var pName = BENCH_TARGET.pins[nodeName];
+    if (!pName) return null;
+    try { return eval(pName); } catch (e) { return null; }
+  }
+
+  function device(key, fallback) {
+    if (typeof BENCH_TARGET === "undefined" || !BENCH_TARGET || !BENCH_TARGET.devices) return fallback;
+    var v = BENCH_TARGET.devices[key];
+    return v === undefined ? fallback : v;
+  }
+
+  function port(deviceKey) {
+    var pName = device(deviceKey, null);
+    if (!pName) return null;
+    try { return eval(pName); } catch (e) { return null; }
+  }
+
   function onCleanup(fn) {
     cleanups.push(fn);
   }
@@ -92,6 +111,11 @@ var T = (function () {
     print("TARGET=" + (process.env.BOARD || "UNKNOWN"));
     info("version", process.version || "UNKNOWN");
     info("git_commit", process.env.GIT_COMMIT || "UNKNOWN");
+    if (typeof BENCH_TARGET !== "undefined" && BENCH_TARGET) {
+      if (BENCH_TARGET.target) info("harness_target", BENCH_TARGET.target);
+      if (BENCH_TARGET.mode) info("harness_mode", BENCH_TARGET.mode);
+      if (BENCH_TARGET.selectors) info("selectors", BENCH_TARGET.selectors);
+    }
     if (timeoutMs) {
       overallTimer = setTimeout(function () {
         fail("timeout", "ms=" + timeoutMs);
@@ -109,6 +133,9 @@ var T = (function () {
     skip: skip,
     expectEq: expectEq,
     expectTrue: expectTrue,
+    pin: pin,
+    device: device,
+    port: port,
     onCleanup: onCleanup,
     after: after,
     finish: finish

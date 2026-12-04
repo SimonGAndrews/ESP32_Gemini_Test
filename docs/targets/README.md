@@ -1,17 +1,19 @@
 # Target Usage Documentation (V1 Harnesses & Bench Boards)
 
-This directory holds concise **operational usage sheets** for the physical boards and V1 test harnesses used in this repository.
+Concise **operational usage sheets** for the physical boards and V1 test harnesses used in this repository.
 
 Each target document covers only what is needed to run tests safely and repeatably:
-- Espruino board definition (`ESP32`, `ESP32C3`, `ESP32S3`, etc.) and console/flashing notes
-- Logical V1 harness node -> raw `Dxx` GPIO pin mappings
-- Valid V1 harness modes and selector/jumper checklists
-- Target-specific caveats (strapping pins, shared pins, known hardware quirks)
+- Espruino board definition (`ESP32`, `ESP32C3`, `ESP32S3`) and console/flashing notes
+- Logical V1 harness node -> raw `Dxx` GPIO pin mappings and attached ICs
+- Exact silkscreen jumper/selector checklists per mode
+- Electrical and strapping-pin caveats
 
 Hardware schematics, PCB design, and V2 harness development remain outside this repository.
 
-## Planned Target Sheets
+## Bench Targets
 
-- `esp32-v1.md` — Classic ESP32 (`ESP32-DevKitC` / Olimex ESP32-DevKit-LiPo) on V1 wirewrap harness
-- `esp32-c3-v1.md` — ESP32-C3-DevKitC-02 on V1 wirewrap harness
-- `esp32-s3.md` — ESP32-S3 bench target (bare / radio peer / future harness mapping)
+| Target | Usage Sheet | Machine-Readable Profile | Harness Type |
+|---|---|---|---|
+| Classic ESP32 V1 | [esp32-v1.md](esp32-v1.md) | [`bench/targets/esp32_v1.json`](../../bench/targets/esp32_v1.json) | V1 wirewrap harness (Blocks 1–8) |
+| ESP32-C3 V1 | [esp32-c3-v1.md](esp32-c3-v1.md) | [`bench/targets/esp32_c3_v1.json`](../../bench/targets/esp32_c3_v1.json) | V1 selector wirewrap harness (Blocks 1–5, 7–8) |
+| ESP32-S3 | [esp32-s3.md](esp32-s3.md) | [`bench/targets/esp32_s3.json`](../../bench/targets/esp32_s3.json) | Bare bench board (native USB-Serial-JTAG) |

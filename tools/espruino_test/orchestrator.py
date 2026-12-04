@@ -45,6 +45,7 @@ class TargetModeConfig:
     selectors: str
     capabilities: tuple[str, ...]
     pins: dict[str, object] = field(default_factory=dict)
+    devices: dict[str, object] = field(default_factory=dict)
 
     def to_bench_payload(self) -> dict:
         return {
@@ -52,6 +53,7 @@ class TargetModeConfig:
             "mode": self.mode_name,
             "selectors": self.selectors,
             "pins": dict(self.pins),
+            "devices": dict(self.devices),
         }
 
 
@@ -227,6 +229,7 @@ def load_target_mode(config_path: Path, mode_name: str | None = None) -> TargetM
     caps = tuple(str(c) for c in mode_data.get("capabilities", ["bare"]))
     selectors = str(mode_data.get("selectors", "none"))
     pins = dict(mode_data.get("pins", {}))
+    devices = dict(mode_data.get("devices", {}))
 
     return TargetModeConfig(
         target_name=target_name,
@@ -235,6 +238,20 @@ def load_target_mode(config_path: Path, mode_name: str | None = None) -> TargetM
         selectors=selectors,
         capabilities=caps,
         pins=pins,
+        devices=devices,
+    )
+
+
+def resolve_target_config_path(target_or_path: str) -> Path:
+    """Resolve either a direct JSON path or a short target name in `bench/targets/`."""
+    direct = Path(target_or_path)
+    if direct.is_file():
+        return direct
+    candidate = REPO_ROOT / "bench" / "targets" / f"{target_or_path}.json"
+    if candidate.is_file():
+        return candidate
+    raise FileNotFoundError(
+        f"target config not found: {target_or_path!r} (checked {direct} and {candidate})"
     )
 
 

@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "name": "esp32_v1",
+  "description": "Classic ESP32 DevKitC V4 / Olimex ESP32-DevKit-LiPo on V1 wirewrap harness",
+  "board_ids": ["ESP32", "ESP32_IDF5", "ESP32_IDF4"],
+  "console": "UART0 via board USB-UART on D1/D3",
+  "default_mode": "baseline",
+  "modes": {
+    "baseline": {
+      "legacy_name": "ESP32_BASELINE_HARDWARE",
+      "selectors": "SEL_D33=LOOP_A (1-2), SEL_D26=LOOP_B (1-2), SEL_D35=I2C_INT, Enable_Uart_Loop2 (JP_UART_LOOP2)=open, JP_External_5V1=open",
+      "capabilities": ["bare", "gpio", "analog", "dac", "i2c", "grove_i2c", "spi", "spi_flash", "onewire"],
+      "pins": {
+        "GPIO_LOOP_A_OUT": "D32",
+        "GPIO_LOOP_A_IN": "D33",
+        "GPIO_LOOP_B_OUT": "D25",
+        "GPIO_LOOP_B_IN": "D26",
+        "DAC_A": "D25",
+        "DAC_B": "D26",
+        "PWM_OUT": "D27",
+        "ADC_IN": "D34",
+        "I2C_SDA": "D21",
+        "I2C_SCL": "D22",
+        "I2C_FB": "D39",
+        "I2C_INT": "D35",
+        "SPI_SCK": "D18",
+        "SPI_MISO": "D19",
+        "SPI_MOSI": "D23",
+        "SPI_CS_ADC": "D16",
+        "SPI_CS_FLASH": "D17",
+        "ONEWIRE_DQ": "D13"
+      },
+      "devices": {
+        "I2C_PORT": "I2C1",
+        "SPI_PORT": "SPI1",
+        "MCP23008_ADDR": 32,
+        "GROVE_MCP23008_ADDR": 33,
+        "MCP3008_CH": 0,
+        "FLASH_MFR_ID": 239,
+        "DS18B20_MIN_COUNT": 2
+      }
+    },
+    "uart_crosslink": {
+      "legacy_name": "ESP32_SERIAL_UART1_UART2_CROSSLINK",
+      "selectors": "SEL_D35=UART1, Enable_Uart_Loop2 (JP_UART_LOOP2)=closed, SEL_D33=LOOP_A (1-2), SEL_D26=LOOP_B (1-2), JP_External_5V1=open",
+      "capabilities": ["bare", "gpio", "analog", "dac", "spi", "onewire", "uart_crosslink"],
+      "pins": {
+        "GPIO_LOOP_A_OUT": "D32",
+        "GPIO_LOOP_A_IN": "D33",
+        "GPIO_LOOP_B_OUT": "D25",
+        "GPIO_LOOP_B_IN": "D26",
+        "DAC_A": "D25",
+        "DAC_B": "D26",
+        "PWM_OUT": "D27",
+        "ADC_IN": "D34",
+        "SPI_SCK": "D18",
+        "SPI_MISO": "D19",
+        "SPI_MOSI": "D23",
+        "SPI_CS_ADC": "D16",
+        "SPI_CS_FLASH": "D17",
+        "ONEWIRE_DQ": "D13",
+        "UART_A_TX": "D4",
+        "UART_A_RX": "D35",
+        "UART_B_TX": "D14",
+        "UART_B_RX": "D36"
+      },
+      "devices": {
+        "SPI_PORT": "SPI1",
+        "UART_A_PORT": "Serial2",
+        "UART_B_PORT": "Serial3",
+        "MCP3008_CH": 0,
+        "DS18B20_MIN_COUNT": 2
+      }
+    },
+    "onewire_ds2413": {
+      "legacy_name": "ESP32_ONEWIRE_DS2413",
+      "selectors": "J_DS2413=fitted, SEL_D33=DS2413_PIOA (2-3), SEL_D26=DS2413_PIOB (2-3), SEL_D35=I2C_INT, Enable_Uart_Loop2=open, JP_External_5V1=open",
+      "capabilities": ["bare", "onewire", "onewire_ds2413"],
+      "pins": {
+        "ONEWIRE_DQ": "D13",
+        "DS2413_PIOA_FB": "D33",
+        "DS2413_PIOB_FB": "D26"
+      },
+      "devices": {
+        "DS18B20_MIN_COUNT": 2
+      }
+    }
+  }
+}

@@ -12,6 +12,7 @@ from espruino_test.orchestrator import (
     discover_tests,
     load_target_mode,
     parse_test_spec,
+    resolve_target_config_path,
     run_suite_on_session,
 )
 from espruino_test.report import (
@@ -160,6 +161,34 @@ class SuiteAndReportTests(unittest.TestCase):
         self.assertIn("`FIXED`", md)
         self.assertIn("`REGRESSION`", md)
         self.assertIn("+2048", md)
+
+    def test_v1_target_profiles_load_cleanly_with_pins_and_devices(self) -> None:
+        esp32_base = load_target_mode(resolve_target_config_path("esp32_v1"), "baseline")
+        self.assertIn("ESP32", esp32_base.board_ids)
+        self.assertEqual(esp32_base.pins["GPIO_LOOP_A_OUT"], "D32")
+        self.assertEqual(esp32_base.devices["I2C_PORT"], "I2C1")
+        self.assertEqual(esp32_base.devices["MCP23008_ADDR"], 0x20)
+        self.assertIn("SEL_D33=LOOP_A", esp32_base.selectors)
+
+        esp32_uart = load_target_mode(resolve_target_config_path("esp32_v1"), "uart_crosslink")
+        self.assertIn("uart_crosslink", esp32_uart.capabilities)
+        self.assertEqual(esp32_uart.devices["UART_A_PORT"], "Serial2")
+        self.assertEqual(esp32_uart.devices["UART_B_PORT"], "Serial3")
+
+        c3_gpio = load_target_mode(resolve_target_config_path("esp32_c3_v1"), "gpio")
+        self.assertIn("ESP32C3", c3_gpio.board_ids)
+        self.assertEqual(c3_gpio.pins["GPIO_LOOP_A_OUT"], "D1")
+        self.assertIn("LOOP_A_OUT", c3_gpio.selectors)
+
+        c3_bus = load_target_mode(resolve_target_config_path("esp32_c3_v1"), "bus_spi_i2c")
+        self.assertIn("i2c", c3_bus.capabilities)
+        self.assertIn("spi", c3_bus.capabilities)
+        self.assertEqual(c3_bus.pins["I2C_SDA"], "D1")
+        self.assertEqual(c3_bus.pins["SPI_CS_ADC"], "D7")
+
+        c3_ow = load_target_mode(resolve_target_config_path("esp32_c3_v1"), "onewire")
+        self.assertEqual(c3_ow.pins["ONEWIRE_DQ"], "D0")
+        self.assertIn("ONEWIRE_DQ", c3_ow.selectors)
 
 
 if __name__ == "__main__":
