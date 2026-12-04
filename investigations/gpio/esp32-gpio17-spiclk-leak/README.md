@@ -2,11 +2,11 @@
 
 - **ID**: `GPIO-001`
 - **Opened**: `2026-12-04`
-- **Status**: `Reproduced` *(ESP-IDF 5.5.3 root cause identified; fix evaluation next)*
-- **Targets affected**: Classic `ESP32` (non-PSRAM modules such as ESP32-WROOM-32; `ESP32C3` unaffected)
+- **Status**: `Fix verified locally` *(awaiting issue / upstream PR submission)*
+- **Targets affected**: Classic `ESP32` (non-PSRAM modules such as ESP32-WROOM-32; `ESP32C3` and `ESP32S3` unaffected)
 - **Baseline firmware**: `upstream/master` `bb82f7d10` (Espruino `2v29.580`, ESP-IDF `5.5.3`, `RELEASE=1`; regression vs. `6e717dea0` / `2v29.574`)
-- **Local Espruino branch**: `validation/v1-master-bb82f7d10` in `../Espruino`
-- **Upstream links**: None yet (introduced between `6e717dea0` and `bb82f7d10` via `dab1a4450`)
+- **Local Espruino branch**: `fix/esp32-non-psram-gpio16-17` (branched from `bb82f7d10`) in `../Espruino`
+- **Upstream links**: Issue draft ready at [`issue-draft.md`](issue-draft.md)
 
 ## Symptom
 
@@ -40,31 +40,33 @@ On the [`esp32_v1`](../../../docs/targets/esp32-v1.md) harness (where `D17` is `
 
 ## Proposed Minimal Fix
 
-Release `GPIO16–17` in `jshPinDefaultPullup()` in [`../Espruino/targets/esp32/jshardware.c`](../../../Espruino/targets/esp32/jshardware.c) only when PSRAM is **not** initialized (`!esp_psram_is_initialized()` from `<esp_psram.h>`):
+Release `GPIO16–17` in `jshPinDefaultPullup()` in [`../Espruino/targets/esp32/jshardware.c`](../../../Espruino/targets/esp32/jshardware.c) only when no external SPIRAM is available (`heap_caps_get_total_size(MALLOC_CAP_SPIRAM) == 0` from `<esp_heap_caps.h>`, which is already in IDF5 `PRIV_REQUIRES` and used by `targets/esp32/jswrap_esp32.c`):
 
 ```c
-#if defined(CONFIG_IDF_TARGET_ESP32) && defined(CONFIG_SPIRAM)
-  if (!esp_psram_is_initialized()) {
-    jshPinSetStateRange(16, 17, JSHPINSTATE_GPIO_IN_PULLUP);
+#if defined(CONFIG_IDF_TARGET_ESP32) && (!defined(CONFIG_SPIRAM) || defined(CONFIG_SPIRAM_USE_MALLOC) || defined(CONFIG_SPIRAM_USE_CAPS_ALLOC))
+  if (!heap_caps_get_total_size(MALLOC_CAP_SPIRAM)) {
+    jshPinSetStateRange(16,17,JSHPINSTATE_GPIO_IN_PULLUP);
   }
 #endif
 ```
 
-- Preserves Gordon's single-binary PSRAM + non-PSRAM strategy (no change on WROVER PSRAM boards where `esp_psram_is_initialized()` returns `true`).
-- Cleanly returns `GPIO16` (`RX2`) and `GPIO17` (`TX2`) to high-impedance input-pullup on non-PSRAM WROOM boards on boot and `reset()` (`0 B` RAM cost, ~`16 B` flash).
+- Preserves Gordon's single-binary PSRAM + non-PSRAM strategy without any `CMakeLists`/Makefile dependency changes, and works across IDF4 and IDF5.
+- On WROVER PSRAM boards (`heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0`), `GPIO16–17` are left completely untouched.
+- On non-PSRAM WROOM boards, `GPIO16` (`RX2`) and `GPIO17` (`TX2`) are cleanly returned to `GPIO_IN_PULLUP` on boot and `reset()`.
 
 ## Qualification & Evidence
 
+- Issue draft: [`issue-draft.md`](issue-draft.md)
 - Baseline vs. candidate regression report: [`results/2026-12-04-v1-regression-6e717dea0-vs-bb82f7d10.md`](../../../results/2026-12-04-v1-regression-6e717dea0-vs-bb82f7d10.md)
 - Reproducer verified live on `ESP32` (`2v29.580`, `bb82f7d10`, `/dev/serial/by-path/pci-0000:00:14.0-usb-0:2.2:1.0-port0`).
 - Upstream checks in `../Espruino`:
-  - [ ] `scripts/check_code_patterns.py` clean on modified files
-  - [ ] Clean-build flash/RAM size delta recorded (before vs. after)
-  - [ ] Linux `bin/espruino --test-all` diff checked *(if shared core code modified)*
-- Post-fix verification across targets:
-  - [ ] `ESP32` (non-PSRAM + PSRAM check if available)
-  - [ ] `ESP32C3` (clean build + hardware)
-  - [ ] `ESP32S3` (clean build + hardware)
+  - [ ] `scripts/check_code_patterns.py` clean on modified files *(blocked locally: `tree-sitter` Python package not installed)*
+  - [x] Clean-build flash/RAM size delta recorded (`BOARD=ESP32 RELEASE=1`, ESP-IDF 5.5.3): `1,537,888 B` (`0x177760`) -> `1,537,968 B` (`0x1777b0`) = **`+80 bytes`** (25% free)
+  - [ ] Linux `bin/espruino --test-all` diff checked *(N/A: ESP32 HAL only, no shared core files modified)*
+- Post-fix verification across targets (same single `ESP32` binary):
+  - [x] `ESP32` non-PSRAM (`esp32_v1` WROOM): cold boot `func16=0x406 en16=0`, `func17=0x400 en17=0` (no leak); `analog_read_levels` fixed (`PASS`, `low=0.0000`, `high=0.9998`, `span=0.9998`); all 17 baseline tests `PASS` (`0` regressions; `results/raw/2026-12-04-esp32-v1-fix-gpio16-17-full-baseline.json`)
+  - [x] `ESP32` PSRAM (`ESP32-WROVER`, 4 MB PSRAM, `MAC 94:b9:7e:41:5e:f4`): `psramSize=4,192,060`, `jsvars=16046/16383`, `GPIO16`/`GPIO17` preserved (`f16=0x6 en16=1`, `f17=0x0 en17=1`) across boot and `reset()`, 128 KB PSRAM `Uint8Array` R/W verified at `0x3F8028AC`, `4/4` core tests `PASS` (`results/raw/2026-12-04-esp32-wrover-fix-gpio16-17-core.json`)
+  - [x] `ESP32C3` & `ESP32S3`: N/A (`GPIO-001` only affects classic `ESP32`; code guarded by `CONFIG_IDF_TARGET_ESP32`)
 
 ## References
 
