@@ -1,0 +1,166 @@
+"""Unit tests for espruino_test.orchestrator and espruino_test.report."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+import tempfile
+import unittest
+
+from espruino_test.orchestrator import (
+    discover_tests,
+    load_target_mode,
+    parse_test_spec,
+    run_suite_on_session,
+)
+from espruino_test.report import (
+    compare_suite_dicts,
+    render_comparison_markdown,
+    render_markdown_report,
+)
+from espruino_test.transport import ReplSession
+from test_transport import FakeEspruinoStream
+
+
+class SuiteAndReportTests(unittest.TestCase):
+    def test_parse_test_spec_header_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "gpio_check.js"
+            p.write_text(
+                "// @requires: gpio, analog\n"
+                "// @timeout: 12.5\n"
+                "// @reset: reboot\n"
+                "// @upload: storage\n"
+                "T.start('gpio_check');\n",
+                encoding="utf-8",
+            )
+            spec = parse_test_spec(p)
+            self.assertEqual(spec.name, "gpio_check")
+            self.assertEqual(spec.requires, ("gpio", "analog"))
+            self.assertEqual(spec.timeout_s, 12.5)
+            self.assertEqual(spec.reset, "reboot")
+            self.assertEqual(spec.upload, "storage")
+
+    def test_run_suite_filters_capabilities_and_recovers_after_panic(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prelude = root / "prelude.js"
+            prelude.write_text("var T = {};\n", encoding="utf-8")
+
+            t_pass = root / "01_pass.js"
+            t_pass.write_text("// @requires: bare\n// @timeout: 2\nRUN_PASS();\n", encoding="utf-8")
+
+            t_skip = root / "02_needs_gpio.js"
+            t_skip.write_text("// @requires: gpio\nRUN_GPIO();\n", encoding="utf-8")
+
+            t_panic = root / "03_panic.js"
+            t_panic.write_text("// @requires: bare\n// @timeout: 5\nRUN_PANIC();\n", encoding="utf-8")
+
+            t_after = root / "04_after_panic.js"
+            t_after.write_text("// @requires: bare\n// @timeout: 2\nRUN_AFTER();\n", encoding="utf-8")
+
+            target_cfg = root / "s3.json"
+            target_cfg.write_text(
+                json.dumps(
+                    {
+                        "name": "esp32_s3",
+                        "board_ids": ["ESP32S3"],
+                        "default_mode": "bare",
+                        "modes": {
+                            "bare": {
+                                "selectors": "none",
+                                "capabilities": ["bare"],
+                                "pins": {},
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            def handler(stream: FakeEspruinoStream, data: bytes) -> None:
+                text = data.decode("utf-8", "replace")
+                if text.endswith("\x03\n") or "reset();" in text:
+                    stream.feed("\r\n>")
+                elif "__ESPR_JSON_" in text:
+                    m = re.search(r"(__ESPR_JSON_\d+__=)", text)
+                    assert m is not None
+                    probe = {
+                        "board": "ESP32S3",
+                        "version": "2v29.548",
+                        "git_commit": "f270e0e5c",
+                        "jsvars_free": 3900,
+                        "jsvars_total": 4095,
+                        "free_heap": 113600,
+                        "capabilities": {"wifi": True, "ble": True},
+                    }
+                    stream.feed(f"{m.group(1)}{json.dumps(probe)}\r\n>")
+                elif "RUN_PASS();" in text:
+                    stream.feed(
+                        "TEST=01_pass\r\nMETRIC native_free_heap=113500\r\n"
+                        "PASS ok\r\nDONE=PASS\r\n>"
+                    )
+                elif "RUN_PANIC();" in text:
+                    stream.feed(
+                        "TEST=03_panic\r\n"
+                        "Guru Meditation Error: Core  0 panic'ed (LoadProhibited).\r\n"
+                    )
+                elif "RUN_AFTER();" in text:
+                    stream.feed("TEST=04_after_panic\r\nPASS recovered\r\nDONE=PASS\r\n>")
+
+            fake = FakeEspruinoStream(handler=handler)
+            session = ReplSession(stream=fake, line_pace_s=0.0, drain_s=0.01)
+            specs = discover_tests([root])
+            # Exclude prelude.js which isn't under lib/
+            specs = [s for s in specs if s.name != "prelude"]
+            mode = load_target_mode(target_cfg)
+
+            outcome = run_suite_on_session(
+                session,
+                "/dev/serial/by-path/fake",
+                specs,
+                prelude_path=prelude,
+                target_mode=mode,
+            )
+
+            statuses = {r.name: r.status for r in outcome.results}
+            self.assertEqual(statuses["01_pass"], "PASS")
+            self.assertEqual(statuses["02_needs_gpio"], "SKIP")
+            self.assertEqual(statuses["03_panic"], "PANIC")
+            self.assertEqual(statuses["04_after_panic"], "PASS")
+            self.assertFalse(outcome.ok)
+
+            md = render_markdown_report(outcome)
+            self.assertIn("ESP32S3", md)
+            self.assertIn("Failure & Panic Details", md)
+            self.assertIn("Guru Meditation Error", md)
+
+    def test_compare_detects_fix_regression_and_heap_delta(self) -> None:
+        base = {
+            "board": {"board": "ESP32S3", "version": "2v29.500", "git_commit": "aaaa111", "free_heap": 110000},
+            "results": [
+                {"name": "t_a", "status": "FAIL", "elapsed_s": 1.0},
+                {"name": "t_b", "status": "PASS", "elapsed_s": 1.2},
+            ],
+        }
+        cand = {
+            "board": {"board": "ESP32S3", "version": "2v29.501", "git_commit": "bbbb222", "free_heap": 112048},
+            "results": [
+                {"name": "t_a", "status": "PASS", "elapsed_s": 0.9},
+                {"name": "t_b", "status": "PANIC", "elapsed_s": 0.5},
+            ],
+        }
+        diff = compare_suite_dicts(base, cand)
+        self.assertEqual(diff["fixes"], ["t_a"])
+        self.assertEqual(diff["regressions"], ["t_b"])
+        self.assertEqual(diff["heap_delta"], 2048)
+
+        md = render_comparison_markdown(base, cand)
+        self.assertIn("`FIXED`", md)
+        self.assertIn("`REGRESSION`", md)
+        self.assertIn("+2048", md)
+
+
+if __name__ == "__main__":
+    unittest.main()

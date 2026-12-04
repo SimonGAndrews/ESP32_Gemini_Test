@@ -4,13 +4,13 @@ Unified Python package (Python 3.12+, stdlib + `pyserial`) for running Espruino 
 
 ## Modules
 
-- `protocol.py` — structured REPL line parser + ESP-IDF panic/reboot detector *(implemented)*
-- `bundle.py` — composes `tests/lib/prelude.js` + target pin map + test script with optional compaction *(implemented)*
-- `transport.py` — `ReplSession` serial REPL transport (`\x10` probes, paced & CRC-verified `Storage` uploads, soft/reboot reset, live streaming, panic fast-fail) *(implemented)*
-- `board.py` — `/dev/serial/by-path/` discovery, duplicate-device checking, and provenance/capability verification *(implemented)*
-- `cli.py` — unified command-line interface (`probe`, `run`, `export`) *(implemented)*
-- `orchestrator.py` — suite runner and two-board peer execution *(planned next)*
-- `report.py` — Markdown provenance summary & A/B comparison generator *(planned next)*
+- `protocol.py` — structured REPL line parser + ESP-IDF panic/reboot detector
+- `bundle.py` — composes `tests/lib/prelude.js` + target pin map + test script with optional compaction
+- `transport.py` — `ReplSession` serial REPL transport (`\x10` probes, paced & CRC-verified `Storage` uploads, soft/reboot reset, live streaming, panic fast-fail)
+- `board.py` — `/dev/serial/by-path/` discovery, duplicate-device checking, and provenance/capability verification
+- `orchestrator.py` — test discovery, `@requires`/`@timeout`/`@reset` header parsing, target/mode capability filtering, and isolated suite execution
+- `report.py` — JSON + Markdown provenance report writer and baseline-vs-candidate A/B comparison
+- `cli.py` — unified command-line interface (`probe`, `run`, `suite`, `compare`, `export`)
 
 ## Usage Examples
 
@@ -18,14 +18,20 @@ Unified Python package (Python 3.12+, stdlib + `pyserial`) for running Espruino 
 # Discover and probe all connected Espruino boards
 PYTHONPATH=tools python3 -m espruino_test probe
 
-# Run a modular test with live streaming and provenance check
-PYTHONPATH=tools python3 -m espruino_test run tests/core/system_sanity.js \
-  --port /dev/serial/by-path/<device> \
-  --expect-board ESP32C3
+# Run a full suite with target profile and save JSON + Markdown evidence
+PYTHONPATH=tools python3 -m espruino_test suite tests/core \
+  --target-config bench/targets/esp32_s3.json \
+  --mode bare \
+  --json-out results/raw/s3_core.json \
+  --md-out results/raw/s3_core.md
 
-# Run a plain Web IDE issue reproducer verbatim
-PYTHONPATH=tools python3 -m espruino_test run investigations/<area>/<topic>/repros/repro.js \
-  --port /dev/serial/by-path/<device> --raw --timeout 15
+# Compare baseline vs. candidate suite JSON reports
+PYTHONPATH=tools python3 -m espruino_test compare \
+  results/raw/baseline.json results/raw/candidate.json
+
+# Run a single modular test or a plain Web IDE reproducer verbatim
+PYTHONPATH=tools python3 -m espruino_test run tests/core/system_sanity.js
+PYTHONPATH=tools python3 -m espruino_test run investigations/<area>/<topic>/repros/repro.js --raw
 
 # Export a modular test as a single pasteable Web IDE script
 PYTHONPATH=tools python3 -m espruino_test export tests/core/system_sanity.js

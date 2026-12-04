@@ -20,12 +20,21 @@ from .board import (
     verify_identity,
 )
 from .bundle import bundle_test
+from .orchestrator import (
+    DEFAULT_PRELUDE,
+    REPO_ROOT,
+    discover_tests,
+    load_target_mode,
+    run_suite_on_session,
+)
 from .protocol import parse_output
+from .report import (
+    compare_suite_dicts,
+    render_comparison_markdown,
+    write_json_report,
+    write_markdown_report,
+)
 from .transport import ReplSession, TransportError
-
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_PRELUDE = REPO_ROOT / "tests" / "lib" / "prelude.js"
 
 
 def _is_modular_default(script_path: Path) -> bool:
@@ -35,6 +44,20 @@ def _is_modular_default(script_path: Path) -> bool:
     except ValueError:
         return False
     return bool(rel.parts) and rel.parts[0] != "unit"
+
+
+def _resolve_single_port(explicit_port: str | None) -> str:
+    if explicit_port:
+        return explicit_port
+    discovered = discover_ports()
+    if len(discovered) == 1:
+        return discovered[0]
+    if not discovered:
+        raise BoardConfigError("no serial ports discovered; pass --port explicitly")
+    joined = ", ".join(discovered)
+    raise BoardConfigError(
+        f"multiple serial ports discovered ({joined}); pass --port explicitly"
+    )
 
 
 def _add_expectation_args(parser: argparse.ArgumentParser) -> None:
@@ -149,6 +172,12 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print("error: --raw and --modular are mutually exclusive", file=sys.stderr)
         return 2
 
+    try:
+        port = _resolve_single_port(args.port)
+    except BoardConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
     is_raw = args.raw or (not args.modular and not _is_modular_default(script_path))
     timeout = args.timeout if args.timeout is not None else (10.0 if is_raw else 30.0)
 
@@ -181,14 +210,14 @@ def _cmd_run(args: argparse.Namespace) -> int:
     on_line = None if args.quiet else (lambda line: print(line, flush=True))
 
     try:
-        with ReplSession(port=args.port, baud=args.baud) as session:
+        with ReplSession(port=port, baud=args.baud) as session:
             session.sync()
             if args.reset == "reboot":
                 session.reboot(method=args.reboot_method)
             elif args.reset == "soft":
                 session.soft_reset()
 
-            identity = probe_session(session, args.port)
+            identity = probe_session(session, port)
             if not args.quiet:
                 print(f"# {format_identity_summary(identity)}", flush=True)
 
@@ -251,7 +280,15 @@ def _cmd_run(args: argparse.Namespace) -> int:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
-    status_label = "PASS" if ok else ("PANIC" if capture.panicked else ("TIMEOUT" if capture.timed_out else "FAIL"))
+    status_label = (
+        "PASS"
+        if ok
+        else (
+            "PANIC"
+            if capture.panicked
+            else ("TIMEOUT" if capture.timed_out else "FAIL")
+        )
+    )
     print(
         f"# RESULT={status_label} elapsed={capture.elapsed_s:.2f}s "
         f"passed={parsed.passed_count} failed={parsed.failed_count} "
@@ -259,6 +296,115 @@ def _cmd_run(args: argparse.Namespace) -> int:
         flush=True,
     )
     return 0 if ok else 1
+
+
+def _cmd_suite(args: argparse.Namespace) -> int:
+    try:
+        port = _resolve_single_port(args.port)
+    except BoardConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    raw_paths = [Path(p) for p in args.paths] if args.paths else [REPO_ROOT / "tests" / "core"]
+    try:
+        specs = discover_tests(raw_paths)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if not specs:
+        print("error: no JS test files discovered", file=sys.stderr)
+        return 2
+
+    target_mode = None
+    if args.target_config:
+        try:
+            target_mode = load_target_mode(Path(args.target_config), args.mode)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+
+    prelude_path = Path(args.prelude) if args.prelude else DEFAULT_PRELUDE
+    if not prelude_path.is_file():
+        print(f"error: prelude file not found: {prelude_path}", file=sys.stderr)
+        return 2
+
+    expected = BoardExpectation(
+        board=args.expect_board,
+        version=args.expect_version,
+        git_commit=args.expect_commit,
+        capabilities=tuple(args.require),
+    )
+
+    if target_mode is not None and not args.quiet:
+        print(
+            f"# TARGET={target_mode.target_name} MODE={target_mode.mode_name} "
+            f"SELECTORS={target_mode.selectors}",
+            flush=True,
+        )
+
+    on_event = None if args.quiet else (lambda msg: print(msg, flush=True))
+    on_line = (
+        (lambda line: print(f"  | {line}", flush=True))
+        if (args.verbose and not args.quiet)
+        else None
+    )
+
+    try:
+        with ReplSession(port=port, baud=args.baud) as session:
+            outcome = run_suite_on_session(
+                session,
+                port,
+                specs,
+                prelude_path=prelude_path,
+                target_mode=target_mode,
+                expected=expected,
+                upload_override=args.upload,
+                reset_override=args.reset,
+                reboot_method=args.reboot_method,
+                compact=not args.no_compact,
+                fail_fast=args.fail_fast,
+                on_event=on_event,
+                on_line=on_line,
+            )
+    except (TransportError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if args.json_out:
+        write_json_report(outcome, Path(args.json_out))
+    if args.md_out:
+        write_markdown_report(outcome, Path(args.md_out), title=args.title)
+
+    print(f"# {format_identity_summary(outcome.board)}", flush=True)
+    print(
+        f"# SUITE={'PASS' if outcome.ok else 'FAIL'} "
+        f"total={len(outcome.results)} passed={outcome.passed_count} "
+        f"failed={outcome.failed_count} skipped={outcome.skipped_count} "
+        f"elapsed={outcome.elapsed_s:.2f}s",
+        flush=True,
+    )
+    return 0 if outcome.ok else 1
+
+
+def _cmd_compare(args: argparse.Namespace) -> int:
+    try:
+        baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8"))
+        candidate = json.loads(Path(args.candidate).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"error: cannot load suite JSON: {exc}", file=sys.stderr)
+        return 2
+
+    md = render_comparison_markdown(baseline, candidate)
+    if args.md_out:
+        out_path = Path(args.md_out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(md, encoding="utf-8")
+    else:
+        sys.stdout.write(md)
+
+    diff = compare_suite_dicts(baseline, candidate)
+    return 1 if diff["regressions"] else 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -315,7 +461,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run a modular test or raw Web IDE reproducer on a connected board.",
     )
     run_p.add_argument("script", help="Path to the JS test or reproducer script.")
-    run_p.add_argument("--port", required=True, help="Serial port path (/dev/serial/by-path/... preferred).")
+    run_p.add_argument(
+        "--port",
+        help="Serial port path (auto-selected when exactly one board is connected).",
+    )
     run_p.add_argument("--baud", type=int, default=115200, help="Serial baud rate.")
     run_p.add_argument("--raw", action="store_true", help="Upload script verbatim without prelude.")
     run_p.add_argument("--modular", action="store_true", help="Force modular prelude bundling.")
@@ -357,6 +506,72 @@ def build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--json-out", help="Write structured run evidence JSON to this path.")
     _add_expectation_args(run_p)
     run_p.set_defaults(func=_cmd_run)
+
+    # suite
+    suite_p = subparsers.add_parser(
+        "suite",
+        help="Discover and execute a suite of modular JS tests with provenance reporting.",
+    )
+    suite_p.add_argument(
+        "paths",
+        nargs="*",
+        help="Test files or directories to run (default: tests/core).",
+    )
+    suite_p.add_argument(
+        "--port",
+        help="Serial port path (auto-selected when exactly one board is connected).",
+    )
+    suite_p.add_argument("--baud", type=int, default=115200, help="Serial baud rate.")
+    suite_p.add_argument("--target-config", help="Target profile JSON under bench/targets/.")
+    suite_p.add_argument("--mode", help="Harness mode inside --target-config.")
+    suite_p.add_argument("--prelude", help="Override path to shared JS prelude.")
+    suite_p.add_argument(
+        "--upload",
+        choices=("paced", "storage"),
+        help="Override per-test @upload method.",
+    )
+    suite_p.add_argument(
+        "--reset",
+        choices=("soft", "reboot", "none"),
+        help="Override per-test @reset policy.",
+    )
+    suite_p.add_argument(
+        "--reboot-method",
+        choices=("soft", "rts"),
+        default="soft",
+        help="Chip reboot trigger when reset=reboot (default: soft).",
+    )
+    suite_p.add_argument(
+        "--no-compact",
+        action="store_true",
+        help="Do not strip comments/blank lines before upload.",
+    )
+    suite_p.add_argument(
+        "--fail-fast",
+        action="store_true",
+        help="Stop suite execution after the first failure, panic, or timeout.",
+    )
+    suite_p.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Stream every serial output line during suite execution.",
+    )
+    suite_p.add_argument("--quiet", action="store_true", help="Suppress progress output.")
+    suite_p.add_argument("--json-out", help="Write structured suite JSON evidence to this path.")
+    suite_p.add_argument("--md-out", help="Write Markdown provenance summary to this path.")
+    suite_p.add_argument("--title", help="Custom heading for Markdown report.")
+    _add_expectation_args(suite_p)
+    suite_p.set_defaults(func=_cmd_suite)
+
+    # compare
+    cmp_p = subparsers.add_parser(
+        "compare",
+        help="Compare two saved suite JSON reports (baseline vs. candidate) in Markdown.",
+    )
+    cmp_p.add_argument("baseline", help="Baseline suite JSON report path.")
+    cmp_p.add_argument("candidate", help="Candidate suite JSON report path.")
+    cmp_p.add_argument("--md-out", help="Write comparison Markdown to file instead of stdout.")
+    cmp_p.set_defaults(func=_cmd_compare)
 
     return parser
 

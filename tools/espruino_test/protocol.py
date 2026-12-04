@@ -73,6 +73,11 @@ def _split_check(text: str) -> tuple[str, str]:
     return (parts[0], parts[1])
 
 
+def strip_repl_prompt(line: str) -> str:
+    """Strip any leading Espruino `>` prompt character(s) and surrounding whitespace."""
+    return line.strip().lstrip(">").strip()
+
+
 def parse_output(raw_text: str) -> RunResult:
     """Parse structured test protocol lines and panic indicators from REPL output."""
     result = RunResult()
@@ -84,31 +89,32 @@ def parse_output(raw_text: str) -> RunResult:
         if any(p.search(line) for p in PANIC_PATTERNS):
             result.panic_lines.append(line)
 
-        if line.startswith("TEST="):
-            result.test_name = line[len("TEST=") :].strip()
-        elif line.startswith("TARGET="):
-            result.target = line[len("TARGET=") :].strip()
-        elif line.startswith("INFO "):
-            kv = _split_kv(line[len("INFO ") :])
+        cleaned = strip_repl_prompt(line)
+        if cleaned.startswith("TEST="):
+            result.test_name = cleaned[len("TEST=") :].strip()
+        elif cleaned.startswith("TARGET="):
+            result.target = cleaned[len("TARGET=") :].strip()
+        elif cleaned.startswith("INFO "):
+            kv = _split_kv(cleaned[len("INFO ") :])
             if kv:
                 result.info[kv[0]] = kv[1]
-        elif line.startswith("METRIC "):
-            kv = _split_kv(line[len("METRIC ") :])
+        elif cleaned.startswith("METRIC "):
+            kv = _split_kv(cleaned[len("METRIC ") :])
             if kv:
                 result.metrics[kv[0]] = kv[1]
-        elif line.startswith("PASS "):
-            name, details = _split_check(line[len("PASS ") :])
+        elif cleaned.startswith("PASS "):
+            name, details = _split_check(cleaned[len("PASS ") :])
             if name:
                 result.checks.append(CheckResult("PASS", name, details))
-        elif line.startswith("FAIL "):
-            name, details = _split_check(line[len("FAIL ") :])
+        elif cleaned.startswith("FAIL "):
+            name, details = _split_check(cleaned[len("FAIL ") :])
             if name:
                 result.checks.append(CheckResult("FAIL", name, details))
-        elif line.startswith("SKIP "):
-            name, details = _split_check(line[len("SKIP ") :])
+        elif cleaned.startswith("SKIP "):
+            name, details = _split_check(cleaned[len("SKIP ") :])
             if name:
                 result.checks.append(CheckResult("SKIP", name, details))
-        elif line.startswith("DONE="):
-            result.done_marker = line[len("DONE=") :].strip()
+        elif cleaned.startswith("DONE="):
+            result.done_marker = cleaned[len("DONE=") :].strip()
 
     return result

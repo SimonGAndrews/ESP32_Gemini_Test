@@ -13,7 +13,7 @@ import zlib
 
 import serial
 
-from .protocol import PANIC_PATTERNS
+from .protocol import PANIC_PATTERNS, strip_repl_prompt
 
 
 class TransportError(RuntimeError):
@@ -488,13 +488,11 @@ class ReplSession:
 
     @staticmethod
     def _matches_completion(line: str, wait_mode: str, wait_for: str | None) -> bool:
-        stripped = line.strip()
+        cleaned = strip_repl_prompt(line)
         if wait_for is not None:
-            return wait_for in stripped
-        if wait_mode == "done":
-            return stripped.startswith("DONE=")
-        if wait_mode == "raw":
-            return stripped.startswith("DONE=")
+            return wait_for in cleaned
+        if wait_mode in ("done", "raw"):
+            return cleaned.startswith("DONE=")
         return False
 
     def run_script(

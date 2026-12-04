@@ -56,6 +56,13 @@ class ProtocolParserTests(unittest.TestCase):
         res = parse_output("TEST=sample\nPASS check_a\n")
         self.assertFalse(res.ok)
 
+    def test_strips_leading_repl_prompt_from_structured_lines(self) -> None:
+        raw = ">TEST=core_storage_lifecycle\n>PASS check_a\n>DONE=PASS\n"
+        res = parse_output(raw)
+        self.assertEqual(res.test_name, "core_storage_lifecycle")
+        self.assertEqual(res.passed_count, 1)
+        self.assertTrue(res.ok)
+
 
 class BundleTests(unittest.TestCase):
     def test_bundles_prelude_target_and_body(self) -> None:

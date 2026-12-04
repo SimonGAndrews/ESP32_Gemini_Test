@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "name": "esp32_s3",
+  "description": "Bare ESP32-S3 bench target (native USB-Serial-JTAG console, no V1 harness attached)",
+  "board_ids": ["ESP32S3", "ESP32S3_IDF5"],
+  "default_mode": "bare",
+  "modes": {
+    "bare": {
+      "selectors": "none (bare board)",
+      "capabilities": ["bare"],
+      "pins": {}
+    }
+  }
+}

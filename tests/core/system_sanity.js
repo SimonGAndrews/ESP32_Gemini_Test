@@ -1,5 +1,7 @@
+// @requires: bare
+// @timeout: 5
+// @reset: soft
 // Zero-wiring core sanity test: verifies basic runtime, memory, and timers.
-// Requires: bare board (no V1 harness wiring needed).
 
 function runCoreSanity() {
   T.start("core_system_sanity", 5000);
