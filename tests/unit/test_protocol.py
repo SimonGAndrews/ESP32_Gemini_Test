@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from espruino_test.bundle import bundle_test
+from espruino_test.bundle import bundle_test, compact_js
 from espruino_test.protocol import parse_output
 
 
@@ -75,6 +75,20 @@ class BundleTests(unittest.TestCase):
             self.assertIn('"LOOP_A": "D1"', bundled)
             self.assertIn("var T = {};", bundled)
             self.assertIn("T.start('sample');", bundled)
+
+    def test_compact_js_strips_full_line_comments_but_preserves_urls(self) -> None:
+        src = """
+        // Leading comment
+        var url = "https://example.com/api";
+
+          // Indented comment
+        print(url);
+        """
+        compacted = compact_js(src)
+        self.assertNotIn("Leading comment", compacted)
+        self.assertNotIn("Indented comment", compacted)
+        self.assertIn('var url = "https://example.com/api";', compacted)
+        self.assertIn("print(url);", compacted)
 
 
 if __name__ == "__main__":
