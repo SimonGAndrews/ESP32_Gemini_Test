@@ -1,53 +1,71 @@
-# Investigation: ESP32 OneWire Search & Addressed Read Timing Instability
+# Investigation: ESP32 / ESP32-C3 OneWire Search Drops & Addressed Read CRC Instability
 
 - **ID**: `ONEWIRE-001`
 - **Opened**: `2026-12-04`
-- **Status**: `Reproduced` *(root-cause deep dive and fix evaluation deferred)*
-- **Targets affected**: `ESP32` (reproduced on `6e717dea0` and `bb82f7d10`); `ESP32C3` (passed 20/20 on `6e717dea0`, regressed to FAIL on 2/2 runs on `bb82f7d10`)
+- **Status**: `Fix verified locally` *(branch `fix/esp32-onewire-timing` in `../Espruino`, commit `16f9069eb`)*
+- **Targets affected**: Classic `ESP32` and `ESP32C3` (IDF5)
 - **Baseline firmware**: `upstream/master` `6e717dea0` (`2v29.574`) & `bb82f7d10` (`2v29.580`), ESP-IDF `5.5.3`, `RELEASE=1`
-- **Local Espruino branches**: `validation/v1-baseline-6e717dea0` and `validation/v1-master-bb82f7d10` in `../Espruino`
-- **Upstream links**: None yet (prior draft PR6 was held before submission)
+- **Local Espruino branch**: `fix/esp32-onewire-timing` (`16f9069eb`, branched from `bb82f7d10`) in `../Espruino`
+- **Upstream links**: Issue draft ready at [`issue-draft.md`](issue-draft.md) *(prior PR6 held before submission)*
 
 ## Symptom
 
-On unmodified classic `ESP32` (`6e717dea0`), single-pass OneWire operations often appear to pass, but repeated `OneWire.search()` calls and addressed DS18B20 / DS2413 reads exhibit intermittent bit/timing corruption:
+On unmodified `ESP32` (`6e717dea0` and `bb82f7d10`) and `ESP32C3` (`bb82f7d10`, after `dab1a4450`), single-pass OneWire reads often appear to pass, yet repeated `OneWire.search()` calls and addressed DS18B20 / DS2413 reads exhibit intermittent failures:
 
-- **Discovery drops**: `OneWire.search()` intermittently misses devices or returns `0` devices on a populated 3-device bus (2× DS18B20 + 1× DS2413 on `D13` with 2.0k/2.2k pull-up).
-- **Addressed read corruption**: DS18B20 9-byte scratchpad reads fail Dallas/Maxim CRC-8, and DS2413 PIO write status bytes corrupt (e.g. `0xf3` instead of `0x0f`).
+- **Discovery drops**: `OneWire.search()` intermittently drops to `0` or `1` device on a populated bus (`3` devices on `ESP32_V1` `D13`; `2` DS18B20s on `ESP32_C3_V1` `D0`).
+- **Addressed read corruption**: DS18B20 9-byte scratchpad reads either return all-`0xff` (`ffffffffffffffffff`), drop to `0xff` mid-read (`5f010040ffffffffff`), or show single-bit `0 -> 1` flips (`0x01 -> 0x41`, `0x00 -> 0x20`, `0xca -> 0xda`); DS2413 status bytes corrupt (e.g. `"f3"` vs `"0f"`).
 
 ## Minimal Web IDE Reproducer
 
 - Script: [`repros/esp32_onewire_search_and_crc.js`](repros/esp32_onewire_search_and_crc.js)
 - Expected behavior: 20/20 identical `ow.search()` ROM sets and 0 scratchpad CRC-8 failures across repeated DS18B20 reads.
-- Observed behavior on unmodified `6e717dea0` (`ESP32` V1 baseline, `D13`, 2× DS18B20 + 1× DS2413):
-  - `tests/peripherals/onewire/ds18b20_soak.js`: **13/20** exact search matches (`min_count=0`), **19/20** scratchpad CRCs valid (`1` CRC failure, `9/10` cycles valid).
-  - `tests/peripherals/onewire/mixed_ds18b20_ds2413.js`: **5/6** stable searches, DS2413 `release_again` status `got="f3"` expected `"0f"`.
-  - Same `6e717dea0` commit on `ESP32C3` V1 (`D0`, 2× DS18B20): **20/20** exact searches and **20/20** scratchpad CRCs valid.
-- Observed behavior on unmodified `bb82f7d10` (`2v29.580`, post-`dab1a4450` IRAM/`-Os` changes):
-  - Classic `ESP32` V1 (`D13`, 2× DS18B20 + 1× DS2413): `ds18b20_soak` **17/20** exact searches (`min_count=0`), **19/20** read CRCs valid (`1` fail); `mixed_ds18b20_ds2413` **5/6** stable searches.
-  - `ESP32C3` V1 (`D0`, 2× DS18B20): `ds18b20_soak` regressed from `PASS` (`6e717dea0`) to **`FAIL` on 2/2 consecutive runs**: run 1 **19/20** exact searches (`min_count=0`) and **17/20** read CRCs valid (`3` fail, `7/10` cycles valid); run 2 **18/20** exact searches (`min_count=0`) and **18/20** read CRCs valid (`2` fail, `8/10` cycles valid).
+- **Baseline evidence (`6e717dea0`, `2v29.574`)**:
+  - `ESP32_V1` (`D13`, 2× DS18B20 + DS2413): `ds18b20_soak` **13/20** exact searches (`min_count=0`), **19/20** CRCs valid; `mixed_ds18b20_ds2413` **5/6** stable searches, DS2413 `release_again="f3"` vs `"0f"`.
+  - `ESP32_C3_V1` (`D0`, 2× DS18B20): **20/20** exact searches, **20/20** CRCs valid.
+- **Baseline evidence (`bb82f7d10`, `2v29.580`, post-`dab1a4450`)**:
+  - `ESP32_V1`: `ds18b20_soak` **17/20** exact searches (`min_count=0`), **19/20** CRCs valid; `mixed_ds18b20_ds2413` **5/6** stable searches. 30-scan/60-read diagnostic: **25/30** searches, **55/60** CRCs (3× all-`ff`, 1× `...40ffffffffff`, 1× `0->1` flip).
+  - `ESP32_C3_V1`: `ds18b20_soak` regressed to **`FAIL` on 2/2 consecutive runs** (`19/20` search + `17/20` CRC; `18/20` search + `18/20` CRC, `min_count=0`). 30-scan/60-read diagnostic: **25/30** searches, **57/60** CRCs (2× all-`ff`, 1× `0xca -> 0xda` `0->1` flip).
 
-## Initial Source Observations (For Later Investigation)
+## Root Cause Analysis
 
-- In [`../Espruino/src/jswrap_onewire.c`](../../../Espruino/src/jswrap_onewire.c), `OneWireRead()` and `OneWireWrite()` wrap microsecond bit slots with `jshInterruptOff()` / `jshInterruptOn()`, which are stubbed no-ops on ESP32 (and commented out in `OneWireReset()`).
-- Each call to `OneWireReset()`, `OneWireRead()`, and `OneWireWrite()` also calls `jshPinSetState(pin, JSHPINSTATE_GPIO_OUT_OPENDRAIN_PULLUP)` before every reset/read/write call.
-- Historical notes (`ESP32_SGATest/docs/investigations/IDF5_port_testing/2026-08-31-pr6-onewire-timing.md`) showed that adding a local `portENTER_CRITICAL` guard improved `OneWire.search()` on classic ESP32 from 50/100 to 100/100, yet addressed DS18B20 scratchpad reads still saw CRC failures on the 3-device bus — so the full root cause remains to be isolated.
-- On `ESP32C3`, commit `dab1a4450` added `CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH=y`, `CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH=y`, and switched optimization from `-Og` to `-Os`; slower FreeRTOS tick/ISR execution out of flash cache likely preempts the unguarded 60 µs OneWire bit slots (`jshInterruptOff()` stub), explaining the `6e717dea0 -> bb82f7d10` soak regression on C3.
+Three interlocking issues cause the failures on ESP32 targets:
 
-## Planned Next Steps (When Resumed)
+1. **No interrupt/preemption guard (`jshInterruptOff()` / `jshInterruptOn()` are empty stubs in [`targets/esp32/jshardware.c`](../../../Espruino/targets/esp32/jshardware.c#L262-L268))**:
+   - Calling global `portENTER_CRITICAL` inside `jshInterruptOff()` is unsafe/undesirable because `jsvar.c` calls `jshInterruptOff()` on every lock/unlock and `jsdevices.c` calls it from ISRs.
+   - Because `src/jswrap_onewire.c` relied on `jshInterruptOff()` (and left it commented out in `OneWireReset()`), FreeRTOS tick, UART, Wi-Fi, and BLE ISRs could preempt 3–13 µs bit windows — causing `0xff` reads, `0`-device searches, and the `ESP32C3` regression when `dab1a4450` moved FreeRTOS/ringbuf functions to flash (`CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH=y`).
+2. **Flash-resident GPIO calls & DROM `pinInfo[]` lookups inside the `13 µs` DS18B20 read window (`t_RDV` max = `15 µs`)**:
+   - `OneWireRead()` waited `3 µs + 10 µs = 13 µs` before sampling, leaving only `2 µs` margin before DS18B20 releases a `0` bit at `15 µs`.
+   - `OneWireReset()`, `OneWireRead()`, `OneWireWrite()`, `jshPinSetValue()`, `gpio_set_level()`, `gpio_get_level()`, `jshDelayMicroseconds()`, and `pinInfo[]` reads all suffered SPI flash/DROM latency, pushing samples past `15 µs` (`0 -> 1` bit flips) — which also explains why prior PR6's `portENTER_CRITICAL` alone fixed `search()` yet still failed 13/19 scratchpad CRCs.
+3. **Redundant `jshPinSetState(pin, JSHPINSTATE_GPIO_OUT_OPENDRAIN_PULLUP)`**:
+   - Called before every reset, bit read, and bit write (`gpio_set_direction()` re-enables push-pull output before open-drain).
 
-1. ~~Compare failure rates on `upstream/master` (`bb82f7d10` — post IRAM hot-functions change) vs. `6e717dea0`.~~ *(Done — see `results/2026-12-04-v1-regression-6e717dea0-vs-bb82f7d10.md`.)*
-2. Isolate whether `jshPinSetState()` per-byte reconfiguration, missing critical sections around reset/slots, or dual-core/cache/ISR latency causes the addressed scratchpad CRC errors.
-3. Evaluate minimal, low-flash candidate fix across `ESP32` and `ESP32C3`.
+## Minimal Fix Implemented (`fix/esp32-onewire-timing`, `16f9069eb`)
+
+1. **`targets/esp32/jshardware.c`** (ESP32 target only — benefits all bit-banged GPIO):
+   - Marked `jshDelayMicroseconds()`, `jshPinSetValue()`, and `jshPinGetValue()` as `CALLED_FROM_INTERRUPT` (`IRAM_ATTR`), using inline `gpio_ll_set_level(&GPIO, ...)` / `gpio_ll_get_level(&GPIO, ...)` and ROM `ets_delay_us()`.
+2. **`src/jswrap_onewire.c`** (`#ifdef ESP32` only; zero change to non-ESP32 targets):
+   - Marked `OneWireReset`, `ONEWIREREAD_FN`, and `ONEWIREWRITE_FN` as `HOT_FUNCTION` (`IRAM_ATTR` on ESP32/C3/S3; no-op elsewhere).
+   - Added a local `portMUX_TYPE` lock (`ONEWIRE_LOCK()`/`ONEWIRE_UNLOCK()`) around the `OneWireReset()` presence sample (outside the 500 µs low pulse) and each bit slot in `ONEWIREREAD_FN`/`ONEWIREWRITE_FN`.
+   - Resolved GPIO register addresses once per call via Espruino's portable `jshGetPinAddress()` HAL (`OW_PIN_INIT`/`OW_LOW`/`OW_HIGH`/`OW_READ`) to eliminate DROM `pinInfo[]` lookups inside the critical section.
+   - Added `onewire_ensure_od()` to skip redundant `jshPinSetState()` reconfiguration when already open-drain pull-up.
+   - Adjusted ESP32 `ONEWIREREAD_FN` pre-sample wait from `10 µs` to `8 µs` (`55 µs` recovery, keeping `66 µs` total slot and `4 µs` margin before `15 µs` `t_RDV` max).
 
 ## Qualification & Evidence
 
-- Baseline failure evidence: `results/raw/2026-12-04-esp32-v1-6e717dea0-onewire-full.md` (classic `ESP32`), `results/raw/2026-12-04-esp32c3-v1-6e717dea0-onewire-full.md` (`ESP32C3`), and [`results/2026-12-04-v1-regression-6e717dea0-vs-bb82f7d10.md`](../../../results/2026-12-04-v1-regression-6e717dea0-vs-bb82f7d10.md) (`bb82f7d10` comparison across both boards)
+- Issue draft: [`issue-draft.md`](issue-draft.md)
+- Clean-build footprint (`RELEASE=1`, ESP-IDF `5.5.3` vs. `bb82f7d10`):
+  - `ESP32`: `1,537,888 B` (`0x177760`) -> `1,538,432 B` (`0x177980`) = **`+544 B`** flash (25% free); initial `freeHeap = 67,208 B`.
+  - `ESP32C3`: `1,677,312 B` (`0x199800`) -> `1,677,744 B` (`0x1999b0`) = **`+432 B`** flash (18% free); initial `freeHeap = 69,384 B` (**`-492 B`** IRAM, `jsvars` unchanged at `3943/4095`).
 - Upstream checks in `../Espruino`:
-  - [ ] `scripts/check_code_patterns.py` clean on modified files
-  - [ ] Clean-build flash/RAM size delta recorded (before vs. after)
-  - [ ] Linux `bin/espruino --test-all` diff checked *(if shared core code modified)*
-- Post-fix verification across targets:
-  - [ ] `ESP32` (clean build + hardware)
-  - [ ] `ESP32C3` (clean build + hardware)
-  - [ ] `ESP32S3` (clean build + hardware)
+  - [ ] `scripts/check_code_patterns.py` clean on modified files *(blocked locally: `tree-sitter` Python package not installed)*
+  - [x] Clean-build flash/RAM size delta recorded (`ESP32` `+544 B`, `ESP32C3` `+432 B` / `-492 B` IRAM)
+  - [x] Linux `bin/espruino --test-all` parity checked (`16f9069eb` vs. `bb82f7d10`): both **`403 of 408 tests passed`** with identical 4 failing tests (`test_new_nested2_FAIL.js`, `test_262_FAIL.js`, `test_number_tostring_exponent.js`, `test_number_constructor_FAIL.js`)
+- Post-fix hardware verification (`16f9069eb`, `2v29.581`):
+  - [x] `ESP32_V1` (`D13`, 3-device bus):
+    - `tests/peripherals/onewire`: **3/3 PASS** (`21P/0F/0S`, `26.66s`; `results/raw/2026-12-05-esp32-v1-fix-onewire-v2.json`) — both `ds18b20_soak` and `mixed_ds18b20_ds2413` fixed (`0` failures on idle soak; earlier v1 build `d41ea472b` also passed `10/10` `gpio`/`pwm`/`i2c`/`spi` and `50/50` search + `100/100` CRC stress).
+    - Concurrent 20 ms BLE advertising + active `Wifi.scan()` (8–9 APs): Run 1 **29/30** searches, **60/60** CRCs; Run 2 **30/30** searches, **59/60** CRCs (`1×` all-`ff` miss, **0** `0->1` bit flips across 120 reads).
+  - [x] `ESP32_C3_V1` (`D0`, 2× DS18B20):
+    - `tests/peripherals/onewire`: **3/3 PASS** (`11P/0F/1S`, `27.62s`; `results/raw/2026-12-05-esp32c3-v1-fix-onewire-v2.json`) — `ds18b20_soak` fixed (`0` failures).
+    - Concurrent 20 ms BLE advertising + active `Wifi.scan()` (12–13 APs): Run 1 **30/30** searches + **60/60** CRCs; Run 2 **30/30** searches + **60/60** CRCs.
+    - `tests/core`: **4/4 PASS** (`18.07s`).
+  - [ ] `ESP32S3` (clean build + hardware not yet run on `16f9069eb`)
