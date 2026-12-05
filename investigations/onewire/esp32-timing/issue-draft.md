@@ -58,64 +58,58 @@ setTimeout(function() {
 
 ## Possible Simple Fix
 
-1. In `targets/esp32/jshardware.c`: place `jshDelayMicroseconds()`, `jshPinSetValue()`, and `jshPinGetValue()` in IRAM (`CALLED_FROM_INTERRUPT`) using inline `gpio_ll_set_level` / `gpio_ll_get_level` and ROM `ets_delay_us`.
-2. In `src/jswrap_onewire.c` (`#ifdef ESP32`): protect presence-sample and read/write bit slots with a local `portMUX_TYPE` lock + `HOT_FUNCTION` (`IRAM_ATTR`), resolve GPIO registers once via `jshGetPinAddress()`, avoid redundant `jshPinSetState()` calls, and sample at `3 + 8 = 11 µs` (`55 µs` recovery). *(Non-ESP32 targets are completely unchanged.)*
+Keep everything in a single `#ifdef ESP32` path in `src/jswrap_onewire.c` with **zero changes to `targets/esp32/jshardware.c` and zero new IRAM usage**:
+
+1. Protect `OneWireReset()` presence sampling and each bit slot in `OneWireRead()` / `OneWireWrite()` with a local `portMUX_TYPE` critical section (`portENTER_CRITICAL`/`portEXIT_CRITICAL`).
+2. Resolve GPIO register addresses once per call via Espruino's portable `jshGetPinAddress()` HAL (`OW_PIN_INIT`/`OW_LOW`/`OW_HIGH`/`OW_READ`) and use silicon ROM `ets_delay_us()`, avoiding DROM `pinInfo[]` lookups and flash HAL calls inside the critical section.
+3. Add `onewire_ensure_od()` so `jshPinSetState()` is skipped when the pin is already configured open-drain pull-up.
+4. Use an `8 µs` pre-sample wait (`55 µs` recovery) so the bus is sampled at `3 + 8 = 11 µs` (`4 µs` margin before `15 µs` `t_RDV` max).
+
+*(Non-ESP32 targets remain completely unchanged, and A/B testing confirmed putting `OneWire*` into IRAM cost `-492 B` heap on `ESP32C3` without improving hardware results.)*
 
 ```diff
---- a/targets/esp32/jshardware.c
-+++ b/targets/esp32/jshardware.c
-@@ -290,7 +290,7 @@ bool jshSleep(JsSysTime timeUntilWake) {
- /**
-  * Delay (blocking) for the supplied number of microseconds.
-  */
--void jshDelayMicroseconds(int microsec) {
-+void CALLED_FROM_INTERRUPT jshDelayMicroseconds(int microsec) {
-   ets_delay_us((uint32_t)microsec);
- } // End of jshDelayMicroseconds
+--- a/src/jswrap_onewire.c
++++ b/src/jswrap_onewire.c
+@@ -17,6 +17,31 @@
+ #include "jsdevices.h"
+ #include "jsinteractive.h"
  
-@@ -405,13 +405,15 @@ bool jshIsPinStateDefault(Pin pin, JshPinState state) {
- /**
-  * Set the value of the corresponding pin.
-  */
--void jshPinSetValue(
-+void CALLED_FROM_INTERRUPT jshPinSetValue(
-     Pin pin,   //!< The pin to have its value changed.
-     bool value //!< The new value of the pin.
-   ) {
-+  if (pin >= JSH_PIN_COUNT || (pinInfo[pin].port&JSH_PORT_MASK) == JSH_PORT_NONE) return;
-   if (pinInfo[pin].port & JSH_PIN_NEGATED) value=!value;
--  gpio_num_t gpioNum = pinToESP32Pin(pin);
--  gpio_set_level(gpioNum, (uint32_t)value);
-+  gpio_num_t gpioNum = GPIO_NUM_0 + pinInfo[pin].pin;
-+  if (GPIO_IS_VALID_OUTPUT_GPIO(gpioNum))
-+    gpio_ll_set_level(&GPIO, gpioNum, (uint32_t)value);
- }
- 
- 
-@@ -422,8 +424,9 @@ void jshPinSetValue(
- bool CALLED_FROM_INTERRUPT jshPinGetValue( // can be called at interrupt time
-     Pin pin //!< The pin to have its value read.
-   ) {
--  gpio_num_t gpioNum = pinToESP32Pin(pin);
--  bool value = gpio_get_level(gpioNum);
-+  if (pin >= JSH_PIN_COUNT || (pinInfo[pin].port&JSH_PORT_MASK) == JSH_PORT_NONE) return false;
-+  gpio_num_t gpioNum = GPIO_NUM_0 + pinInfo[pin].pin;
-+  bool value = gpio_ll_get_level(&GPIO, gpioNum);
-   if (pinInfo[pin].port & JSH_PIN_NEGATED) value=!value;
-   return value;
- }
++#ifdef ESP32
++#include "freertos/FreeRTOS.h"
++#include "rom/ets_sys.h"
++static portMUX_TYPE onewireMux = portMUX_INITIALIZER_UNLOCKED;
++#define ONEWIRE_LOCK()           portENTER_CRITICAL(&onewireMux)
++#define ONEWIRE_UNLOCK()         portEXIT_CRITICAL(&onewireMux)
++#define ONEWIRE_READ_SAMPLE_US   8
++#define ONEWIRE_READ_RECOVERY_US 55
++#define OW_PIN_INIT(pin)         JshGetPinAddressResult pa; bool fast = jshGetPinAddress((pin), &pa)
++#define OW_LOW(pin)              do { if (fast) *pa.clr_addr = pa.mask; else jshPinSetValue((pin), 0); } while (0)
++#define OW_HIGH(pin)             do { if (fast) *pa.set_addr = pa.mask; else jshPinSetValue((pin), 1); } while (0)
++#define OW_READ(pin)             (fast ? ((*pa.in_addr & pa.mask) != 0) : jshPinGetValue((pin)))
++#define OW_DELAY_US(us)          ets_delay_us(us)
++#else
++#define ONEWIRE_LOCK()           jshInterruptOff()
++#define ONEWIRE_UNLOCK()         jshInterruptOn()
++#define ONEWIRE_READ_SAMPLE_US   10
++#define ONEWIRE_READ_RECOVERY_US 53
++#define OW_PIN_INIT(pin)         ((void)0)
++#define OW_LOW(pin)              jshPinSetValue((pin), 0)
++#define OW_HIGH(pin)             jshPinSetValue((pin), 1)
++#define OW_READ(pin)             jshPinGetValue((pin))
++#define OW_DELAY_US(us)          jshDelayMicroseconds(us)
++#endif
 ```
 
-*(Full patch in `src/jswrap_onewire.c` + `targets/esp32/jshardware.c` on branch `fix/esp32-onewire-timing`, commit `16f9069eb`.)*
+*(Full patch in `src/jswrap_onewire.c` on branch `fix/esp32-onewire-timing`, commit `0f0d1026f`.)*
 
 ### Verified Before / After (`RELEASE=1`, ESP-IDF `5.5.3`)
 
-| Target | Test | Baseline (`bb82f7d10`) | With Fix (`16f9069eb`) |
+| Target | Test | Baseline (`bb82f7d10`) | With Fix (`0f0d1026f`) |
 |---|---|---:|---:|
 | `ESP32` (`D13`, 3 dev) | `ds18b20_soak` + `mixed_ds2413` | `FAIL` (`17/20` search, `19/20` CRC; `5/6` mixed) | **`3/3 PASS`** (`20/20` search, `20/20` CRC, `6/6` mixed) |
-| `ESP32` (`D13`, 3 dev) | Concurrent BLE (`20 ms`) + `Wifi.scan()` (8–9 APs) | — | Run 1: `29/30` search, `60/60` CRC; Run 2: `30/30` search, `59/60` CRC *(0 bit-flip errors)* |
+| `ESP32` (`D13`, 3 dev) | Concurrent BLE (`20 ms`) + `Wifi.scan()` (8–9 APs) | — | Run 1: `29/30` search, `60/60` CRC; Run 2: `30/30` search, `59/60` CRC *(1 single-bit flip `0xe1->0xe3`)* |
 | `ESP32C3` (`D0`, 2 dev) | `ds18b20_soak` | `FAIL` (`19/20`+`17/20` and `18/20`+`18/20`) | **`3/3 PASS`** (`20/20` search, `20/20` CRC) |
 | `ESP32C3` (`D0`, 2 dev) | Concurrent BLE (`20 ms`) + `Wifi.scan()` (12–13 APs) | — | **`30/30` search, `60/60` CRC** (2/2 consecutive runs) |
-| Build size & Linux tests | Clean `espruino.bin` / `--test-all` | `403/408` Linux tests | `ESP32 +544 B`, `ESP32C3 +432 B` (`-492 B` heap); **`403/408` Linux parity** |
+| Build size & Linux tests | Clean `espruino.bin` / `--test-all` | `403/408` Linux tests | `ESP32 +336 B`, `ESP32C3 +256 B` (`0 B` IRAM/heap lost); **`403/408` Linux parity** |
 
 If this approach looks good, happy to open a focused PR.
