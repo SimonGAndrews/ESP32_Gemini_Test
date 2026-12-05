@@ -6,14 +6,17 @@
 
 ## Issue & Root Cause
 
-During regression testing of recent ESP32 optimisation changes (`bb82f7d10` / `dab1a4450` vs. `6e717dea0`), an unexpected ADC offset on a non-PSRAM ESP32-WROOM test harness led to discovering that `GPIO16` (`D16`) and `GPIO17` (`D17`) are left actively driven after boot when no PSRAM is present.
+During regression testing of recent ESP32 optimisation changes (`bb82f7d10` / `dab1a4450` vs. `6e717dea0`), an unexpected ADC test result (on a non-PSRAM ESP32-WROOM test harness) led to discovering that `GPIO16` (`D16`) and `GPIO17` (`D17`) are left actively driven after boot when no PSRAM is present.
 
-Classic `ESP32` builds enable `CONFIG_SPIRAM=y` + `CONFIG_SPIRAM_IGNORE_NOTFOUND=y` so one firmware image works on both PSRAM (WROVER, where `GPIO16–17` are reserved for PSRAM) and non-PSRAM (WROOM, where `GPIO16–17` / `RX2`–`TX2` are normal user pins) boards.
+The Espruino `ESP32` builds now enable `CONFIG_SPIRAM=y` + `CONFIG_SPIRAM_IGNORE_NOTFOUND=y` so one firmware image works on both PSRAM (WROVER, where `GPIO16–17` are reserved for PSRAM) and non-PSRAM (WROOM, where `GPIO16–17` / `RX2`–`TX2` are normal user pins) boards.
 
-On non-PSRAM boards, ESP-IDF startup routes and enables **`GPIO16`** (`SPICS1`) and **`GPIO17`** (`SPICLK`) *before* probing PSRAM, then returns without disconnecting them when no PSRAM is found. Because the ESP32 target's `jshPinDefaultPullup()` skips `GPIO16–17` unconditionally, Espruino never releases them on boot or `reset()`.
+Code review shows that, On non-PSRAM boards, ESP-IDF startup routes and enables **`GPIO16`** (`SPICS1`) and **`GPIO17`** (`SPICLK`) *before* probing PSRAM, then returns without disconnecting them when no PSRAM is found. Because the ESP32 target's `jshPinDefaultPullup()` currently skips `GPIO16–17` unconditionally, Espruino never releases them on boot or `reset()`.
 
-With commit `dab1a4450` (`CONFIG_ESPTOOLPY_FLASHFREQ_80M=y`, `CONFIG_SPIRAM_SPEED_80M=y`, which selects `FUN_DRV=3` max drive in ESP-IDF), `D17` is left continuously driving an 80 MHz clock until user JavaScript explicitly reconfigures it. (`ESP32C3` has no PSRAM and `ESP32S3` uses internal `GPIO30`, so only classic `ESP32` is affected.)
+So with this change,`D17` is now left continuously driving an 80 MHz clock until user JavaScript explicitly reconfigures it.
 
+Note the change didn't invent the pin-state bug; doubling the clock from 40 MHz to 80 MHz and raising D17 to maximum drive strength simply made the existing unmanaged clock leak strong enough to trip our V1 ADC test.
+
+(`ESP32C3` has no PSRAM and `ESP32S3` uses internal `GPIO30`, so only classic `ESP32` is affected.)
 
 ## Minimal Web IDE Reproducer
 
