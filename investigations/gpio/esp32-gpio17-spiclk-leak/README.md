@@ -2,11 +2,11 @@
 
 - **ID**: `GPIO-001`
 - **Opened**: `2026-12-04`
-- **Status**: `Fix verified locally` *(awaiting issue / upstream PR submission)*
+- **Status**: `Issue open` *(fix verified locally on WROOM + WROVER)*
 - **Targets affected**: Classic `ESP32` (non-PSRAM modules such as ESP32-WROOM-32; `ESP32C3` and `ESP32S3` unaffected)
 - **Baseline firmware**: `upstream/master` `bb82f7d10` (Espruino `2v29.580`, ESP-IDF `5.5.3`, `RELEASE=1`; regression vs. `6e717dea0` / `2v29.574`)
 - **Local Espruino branch**: `fix/esp32-non-psram-gpio16-17` (branched from `bb82f7d10`) in `../Espruino`
-- **Upstream links**: Issue draft ready at [`issue-draft.md`](issue-draft.md)
+- **Upstream links**: Issue [#2810](https://github.com/espruino/Espruino/issues/2810) (draft at [`issue-draft.md`](issue-draft.md))
 
 ## Symptom
 
@@ -50,7 +50,7 @@ Release `GPIO16–17` in `jshPinDefaultPullup()` in [`../Espruino/targets/esp32/
 #endif
 ```
 
-- Preserves Gordon's single-binary PSRAM + non-PSRAM strategy without any `CMakeLists`/Makefile dependency changes, and works across IDF4 and IDF5.
+- Preserves Gordon's single-binary PSRAM + non-PSRAM strategy without any `CMakeLists`/Makefile dependency changes.
 - On WROVER PSRAM boards (`heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0`), `GPIO16–17` are left completely untouched.
 - On non-PSRAM WROOM boards, `GPIO16` (`RX2`) and `GPIO17` (`TX2`) are cleanly returned to `GPIO_IN_PULLUP` on boot and `reset()`.
 
