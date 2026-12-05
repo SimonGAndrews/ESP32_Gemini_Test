@@ -4,20 +4,15 @@
 
 ---
 
-## Summary & Root Cause
+## Issue & Root Cause
 
-During regression testing of recent ESP32 optimisation changes (`bb82f7d10` / `dab1a4450` vs. `6e717dea0`), my non-PSRAM ESP32-WROOM board failed an ADC floor check on a test harness that uses D16/D17 (SPI CS pins) alongside the D34 ADC input.  
-An unexpected 80 MHz clock on `D17` caused electrical interference on `analogRead(D34)` until JavaScript touched `D17`.
+During regression testing of recent ESP32 optimisation changes (`bb82f7d10` / `dab1a4450` vs. `6e717dea0`), an unexpected ADC offset on a non-PSRAM ESP32-WROOM test harness led to discovering that `GPIO16` (`D16`) and `GPIO17` (`D17`) are left actively driven after boot when no PSRAM is present.
 
-Classic `ESP32` builds now enable `CONFIG_SPIRAM=y` + `CONFIG_SPIRAM_IGNORE_NOTFOUND=y` so one firmware image works on both PSRAM (WROVER, where `GPIO16–17` are reserved for PSRAM) and non-PSRAM (WROOM, where `GPIO16–17` / `RX2`–`TX2` are normal user pins) boards. 
+Classic `ESP32` builds enable `CONFIG_SPIRAM=y` + `CONFIG_SPIRAM_IGNORE_NOTFOUND=y` so one firmware image works on both PSRAM (WROVER, where `GPIO16–17` are reserved for PSRAM) and non-PSRAM (WROOM, where `GPIO16–17` / `RX2`–`TX2` are normal user pins) boards.
 
-On non-PSRAM boards, ESP-IDF startup routes and enables **`GPIO16`** (`SPICS1`) and **`GPIO17`** (`SPICLK`) *before* probing PSRAM, then returns without disconnecting them when no PSRAM is found.  
+On non-PSRAM boards, ESP-IDF startup routes and enables **`GPIO16`** (`SPICS1`) and **`GPIO17`** (`SPICLK`) *before* probing PSRAM, then returns without disconnecting them when no PSRAM is found. Because the ESP32 target's `jshPinDefaultPullup()` skips `GPIO16–17` unconditionally, Espruino never releases them on boot or `reset()`.
 
-Currently the ESP32 target's `jshPinDefaultPullup()` skips `GPIO16–17` unconditionally. 
-
-Commit dab1a4450 (CONFIG_ESPTOOLPY_FLASHFREQ_80M=y, CONFIG_SPIRAM_SPEED_80M=y, which selects FUN_DRV=3 max drive in ESP-IDF) makes D17 continuously drive an 80 MHz clock after boot and `reset()` until user code reconfigures `D17`. 
-
-(`ESP32C3` has no PSRAM and `ESP32S3` uses internal `GPIO30`, so only classic `ESP32` is affected.)
+With commit `dab1a4450` (`CONFIG_ESPTOOLPY_FLASHFREQ_80M=y`, `CONFIG_SPIRAM_SPEED_80M=y`, which selects `FUN_DRV=3` max drive in ESP-IDF), `D17` is left continuously driving an 80 MHz clock until user JavaScript explicitly reconfigures it. (`ESP32C3` has no PSRAM and `ESP32S3` uses internal `GPIO30`, so only classic `ESP32` is affected.)
 
 
 ## Minimal Web IDE Reproducer
