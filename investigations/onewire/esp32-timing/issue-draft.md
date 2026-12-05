@@ -58,58 +58,57 @@ setTimeout(function() {
 
 ## Possible Simple Fix
 
-Keep everything in a single `#ifdef ESP32` path in `src/jswrap_onewire.c` with **zero changes to `targets/esp32/jshardware.c` and zero new IRAM usage**:
+Isolate everything in a single purely additive `#ifdef ESP32` / `#else` block in `src/jswrap_onewire.c` (`88` additions, `0` deletions vs. `bb82f7d10`) with **zero lines changed on non-ESP32 targets**, **zero changes to `targets/esp32/jshardware.c`**, and **zero new IRAM usage**:
 
-1. Protect `OneWireReset()` presence sampling and each bit slot in `OneWireRead()` / `OneWireWrite()` with a local `portMUX_TYPE` critical section (`portENTER_CRITICAL`/`portEXIT_CRITICAL`).
-2. Resolve GPIO register addresses once per call via Espruino's portable `jshGetPinAddress()` HAL (`OW_PIN_INIT`/`OW_LOW`/`OW_HIGH`/`OW_READ`) and use silicon ROM `ets_delay_us()`, avoiding DROM `pinInfo[]` lookups and flash HAL calls inside the critical section.
-3. Add `onewire_ensure_od()` so `jshPinSetState()` is skipped when the pin is already configured open-drain pull-up.
-4. Use an `8 µs` pre-sample wait (`55 µs` recovery) so the bus is sampled at `3 + 8 = 11 µs` (`4 µs` margin before `15 µs` `t_RDV` max).
-
-*(Non-ESP32 targets remain completely unchanged, and A/B testing confirmed putting `OneWire*` into IRAM cost `-492 B` heap on `ESP32C3` without improving hardware results.)*
+1. Keep `OneWireReset()`, `OneWireRead()`, and `OneWireWrite()` in the `#else` branch byte-for-byte identical to `bb82f7d10` (verified on Linux: identical `jswrap_onewire.o` `.text=3348` size and `objdump -d` instructions).
+2. In the `#ifdef ESP32` path, protect `OneWireReset()` presence sampling and each bit slot in `OneWireRead()` / `OneWireWrite()` with a local `portMUX_TYPE` critical section (`portENTER_CRITICAL`/`portEXIT_CRITICAL`).
+3. Resolve GPIO register addresses once per call via `jshGetPinAddress()` (`OW_LOW`/`OW_HIGH`/`OW_READ`) and use silicon ROM `ets_delay_us()`, avoiding DROM `pinInfo[]` lookups and flash HAL calls inside the critical section.
+4. Add `onewire_ensure_od()` (ESP32 only) so `jshPinSetState()` is skipped when already open-drain pull-up, and sample at `3 + 8 = 11 µs` (`55 µs` recovery, `4 µs` margin before `15 µs` `t_RDV` max).
 
 ```diff
 --- a/src/jswrap_onewire.c
 +++ b/src/jswrap_onewire.c
-@@ -17,6 +17,31 @@
+@@ -17,6 +17,11 @@
  #include "jsdevices.h"
  #include "jsinteractive.h"
  
 +#ifdef ESP32
 +#include "freertos/FreeRTOS.h"
 +#include "rom/ets_sys.h"
++#endif
++
+ #if defined(BLUETOOTH) && defined(NRF52_SERIES)
+ #define ESPR_ONEWIRE_IN_TIMESLOT
+ #endif
+@@ -51,6 +56,88 @@ static Pin onewire_getpin(JsVar *parent) {
+   return jshGetPinFromVarAndUnLock(jsvObjectGetChildIfExists(parent, "pin"));
+ }
+ 
++#ifdef ESP32
 +static portMUX_TYPE onewireMux = portMUX_INITIALIZER_UNLOCKED;
-+#define ONEWIRE_LOCK()           portENTER_CRITICAL(&onewireMux)
-+#define ONEWIRE_UNLOCK()         portEXIT_CRITICAL(&onewireMux)
-+#define ONEWIRE_READ_SAMPLE_US   8
-+#define ONEWIRE_READ_RECOVERY_US 55
-+#define OW_PIN_INIT(pin)         JshGetPinAddressResult pa; bool fast = jshGetPinAddress((pin), &pa)
-+#define OW_LOW(pin)              do { if (fast) *pa.clr_addr = pa.mask; else jshPinSetValue((pin), 0); } while (0)
-+#define OW_HIGH(pin)             do { if (fast) *pa.set_addr = pa.mask; else jshPinSetValue((pin), 1); } while (0)
-+#define OW_READ(pin)             (fast ? ((*pa.in_addr & pa.mask) != 0) : jshPinGetValue((pin)))
-+#define OW_DELAY_US(us)          ets_delay_us(us)
++#define OW_LOW(pin)  do { if (fast) *pa.clr_addr = pa.mask; else jshPinSetValue((pin), 0); } while (0)
++#define OW_HIGH(pin) do { if (fast) *pa.set_addr = pa.mask; else jshPinSetValue((pin), 1); } while (0)
++#define OW_READ(pin) (fast ? ((*pa.in_addr & pa.mask) != 0) : jshPinGetValue((pin)))
++... // onewire_ensure_od + ESP32 OneWireReset / ONEWIREREAD_FN / ONEWIREWRITE_FN
++#undef OW_LOW
++#undef OW_HIGH
++#undef OW_READ
 +#else
-+#define ONEWIRE_LOCK()           jshInterruptOff()
-+#define ONEWIRE_UNLOCK()         jshInterruptOn()
-+#define ONEWIRE_READ_SAMPLE_US   10
-+#define ONEWIRE_READ_RECOVERY_US 53
-+#define OW_PIN_INIT(pin)         ((void)0)
-+#define OW_LOW(pin)              jshPinSetValue((pin), 0)
-+#define OW_HIGH(pin)             jshPinSetValue((pin), 1)
-+#define OW_READ(pin)             jshPinGetValue((pin))
-+#define OW_DELAY_US(us)          jshDelayMicroseconds(us)
+ /** Reset one-wire, return true if a device was present */
+ ... // existing OneWireReset / ONEWIREREAD_FN / ONEWIREWRITE_FN completely untouched
 +#endif
 ```
 
-*(Full patch in `src/jswrap_onewire.c` on branch `fix/esp32-onewire-timing`, commit `0f0d1026f`.)*
+*(Full patch in `src/jswrap_onewire.c` on branch `fix/esp32-onewire-timing`, commit `2cbe5e579`.)*
 
 ### Verified Before / After (`RELEASE=1`, ESP-IDF `5.5.3`)
 
-| Target | Test | Baseline (`bb82f7d10`) | With Fix (`0f0d1026f`) |
+| Target | Test | Baseline (`bb82f7d10`) | With Fix (`2cbe5e579`) |
 |---|---|---:|---:|
 | `ESP32` (`D13`, 3 dev) | `ds18b20_soak` + `mixed_ds2413` | `FAIL` (`17/20` search, `19/20` CRC; `5/6` mixed) | **`3/3 PASS`** (`20/20` search, `20/20` CRC, `6/6` mixed) |
-| `ESP32` (`D13`, 3 dev) | Concurrent BLE (`20 ms`) + `Wifi.scan()` (8–9 APs) | — | Run 1: `29/30` search, `60/60` CRC; Run 2: `30/30` search, `59/60` CRC *(1 single-bit flip `0xe1->0xe3`)* |
+| `ESP32` (`D13`, 3 dev) | Concurrent BLE (`20 ms`) + `Wifi.scan()` (`8` APs) | — | Run 1: `30/30` search, `60/60` CRC; Run 2: `29/30` search, `60/60` CRC *(120/120 CRCs, 0 bit flips)* |
 | `ESP32C3` (`D0`, 2 dev) | `ds18b20_soak` | `FAIL` (`19/20`+`17/20` and `18/20`+`18/20`) | **`3/3 PASS`** (`20/20` search, `20/20` CRC) |
-| `ESP32C3` (`D0`, 2 dev) | Concurrent BLE (`20 ms`) + `Wifi.scan()` (12–13 APs) | — | **`30/30` search, `60/60` CRC** (2/2 consecutive runs) |
-| Build size & Linux tests | Clean `espruino.bin` / `--test-all` | `403/408` Linux tests | `ESP32 +336 B`, `ESP32C3 +256 B` (`0 B` IRAM/heap lost); **`403/408` Linux parity** |
+| `ESP32C3` (`D0`, 2 dev) | Concurrent BLE (`20 ms`) + `Wifi.scan()` (`11` APs) | — | **`30/30` search, `60/60` CRC** (2/2 consecutive runs) |
+| Non-ESP32 / Size | Linux `jswrap_onewire.o` & `--test-all` / flash delta | `403/408` Linux tests | **Byte-for-byte identical** `jswrap_onewire.o`, `403/408` parity; `ESP32 +336 B`, `ESP32C3 +256 B` (`0 B` IRAM lost) |
 
 If this approach looks good, happy to open a focused PR.
