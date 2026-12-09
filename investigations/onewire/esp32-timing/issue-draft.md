@@ -4,9 +4,13 @@
 
 ---
 
+## Background
+
+This issue has been on my todo list for some time, going back to my initial IDF5 testing. The main symptoms were regular failed ROM-search reads and CRC-corrupt scratchpad reads. The initial testing indicated the issue goes all the way back to ESP32 original legacy implementations and persisted into IDF4 and 5.
+
 ## Issue & Root Cause
 
-During V1 regression testing (`6e717dea0` vs. `bb82f7d10`), repeated `OneWire.search()` calls and addressed DS18B20 / DS2413 reads failed intermittently on **classic `ESP32`** (pre-existing on both commits) and regressed from `PASS` (`20/20`) on `6e717dea0` to `FAIL` (`2/2` runs) on **`ESP32C3`** after commit `dab1a4450`.
+Current regression testing (`6e717dea0` vs. `bb82f7d10`), repeated `OneWire.search()` calls and addressed DS18B20 / DS2413 reads failed intermittently on **classic `ESP32`** (pre-existing on both commits) and regressed from `PASS` (`20/20`) on `6e717dea0` to `FAIL` (`2/2` runs) on **`ESP32C3`** after commit `dab1a4450`.
 
 Three factors combine on ESP32 targets:
 1. **`jshInterruptOff()` / `jshInterruptOn()` are no-op stubs in [`targets/esp32/jshardware.c`](https://github.com/espruino/Espruino/blob/master/targets/esp32/jshardware.c#L262-L268)**: OneWire bit slots (`3–65 µs`) and `OneWireReset()` presence sampling (`80 µs`) run unguarded, so FreeRTOS tick / UART / Wi-Fi / BLE interrupts preempt mid-slot (producing `0`-device searches and all-`0xff` reads). Moving FreeRTOS/ringbuf functions to flash on C3 in `dab1a4450` increased ISR latency enough to expose this on `ESP32C3` as well.
