@@ -34,6 +34,81 @@ Follow upstream [`../Espruino/AGENTS.md`](../../Espruino/AGENTS.md) and [`../Esp
 
 Every authoritative hardware run should capture:
 - Board ID (`process.env.BOARD`), Espruino version (`process.version`), and firmware Git commit (`process.env.GIT_COMMIT`)
-- ESP-IDF version, build flags (e.g. `RELEASE=1`), and clean-build binary/flash size delta when comparing a fix
+- ESP-IDF version, build flags (e.g. `RELEASE=1`), and clean-build binary/flash/heap size delta when comparing a fix
 - Serial device path (`/dev/serial/by-path/` preferred) and V1 harness mode / selector state
 - Observed passes, failures, skips, key metrics (e.g. free heap delta), and any unexpected resets or crash/panic output
+
+---
+
+## ESP-IDF 5 Build, Flash & Host Commands (`../Espruino`)
+
+Always source `esp-idf-5/esp-idf/export.sh` and run `make clean` whenever switching `BOARD=` targets (`gen/platform_config.h` is not rebuilt otherwise). Do **not** use `git worktree` in `../Espruino`, and leave unrelated WIP branches untouched.
+
+```bash
+# 1. Clean-build release firmware for ESP32 / ESP32C3 / ESP32S3
+cd ../Espruino
+source esp-idf-5/esp-idf/export.sh
+export ESP_IDF_PATH="$IDF_PATH"
+make clean && BOARD=ESP32 RELEASE=1 make
+# Record exact: "espruino.bin binary size 0x... bytes ... free"
+
+# 2. Flash to a specific /dev/serial/by-path/ port
+cd bin && idf.py -p /dev/serial/by-path/<port> flash
+
+# 3. Linux build & full core JS parity test (when touching src/ core files)
+cd ../Espruino
+make clean && BOARD=LINUX RELEASE=1 make
+./bin/espruino --test-all
+# Compare exact pass/fail count and failing test names vs. baseline commit
+# (e.g. bb82f7d10 = 403/408 with the same 4 baseline fails)
+
+# 4. Prove byte-for-byte identical non-ESP32 object code (when editing shared src/)
+# Build obj/src/<file>.o on BOARD=LINUX RELEASE=1 alongside the baseline commit's
+# source compiled with the exact `make -n obj/src/<file>.o` command, then compare:
+size obj/src/<file>.o /tmp/<file>_base.o
+diff -u <(objdump -d /tmp/<file>_base.o | tail -n +4) <(objdump -d obj/src/<file>.o | tail -n +4)
+
+# 5. Pattern check (requires tree-sitter + tree-sitter-c Python packages)
+python3 scripts/check_code_patterns.py src/<modified>.c
+```
+
+## Hardware Test Commands (`espruino_test` CLI)
+
+Run from the root of `ESP32_Gemini_Test` with `PYTHONPATH=tools`:
+
+```bash
+# Discover connected boards and verify identity (always run first)
+PYTHONPATH=tools python3 -m espruino_test.cli probe
+
+# Inspect V1 silkscreen jumper/selector checklist for a target & mode
+PYTHONPATH=tools python3 -m espruino_test.cli modes esp32_v1
+PYTHONPATH=tools python3 -m espruino_test.cli modes esp32_c3_v1
+
+# Run a single modular test or standalone Web IDE reproducer (`--raw`)
+PYTHONPATH=tools python3 -m espruino_test.cli run tests/peripherals/onewire/ds18b20_soak.js \
+  --port /dev/serial/by-path/<port> --target esp32_v1 --mode baseline
+PYTHONPATH=tools python3 -m espruino_test.cli run investigations/<area>/<topic>/repros/<repro>.js \
+  --raw --port /dev/serial/by-path/<port>
+
+# Run a suite and save provenance JSON + Markdown reports under results/raw/
+PYTHONPATH=tools python3 -m espruino_test.cli suite tests/peripherals/onewire \
+  --port /dev/serial/by-path/<port> --target esp32_v1 --mode baseline \
+  --expect-board ESP32 --expect-commit <sha> \
+  --title "ESP32 V1 OneWire Verification" \
+  --json-out results/raw/run.json --md-out results/raw/run.md
+
+# Compare baseline vs. candidate suite JSON reports
+PYTHONPATH=tools python3 -m espruino_test.cli compare results/raw/base.json results/raw/fix.json
+
+# Export a modular test as one pasteable standalone Web IDE script
+PYTHONPATH=tools python3 -m espruino_test.cli export tests/peripherals/onewire/ds18b20_soak.js \
+  --target esp32_v1 --mode baseline --compact
+```
+
+## Engineering & Upstream PR Standards (`@gfwilliams`)
+
+- **IRAM & heap discipline**: Never put peripheral code into IRAM (`IRAM_ATTR` / `HOT_FUNCTION`) without first A/B testing a **0-IRAM (flash-only)** alternative. On Classic `ESP32`, IRAM is a tight fixed pool needed by core interpreter hot paths; on `ESP32C3`, IRAM comes directly out of user heap (`freeHeap`).
+- **Zero-impact non-ESP32 isolation**: If an ESP32 fix touches a shared `src/` file, isolate it cleanly behind `#ifdef ESP32` / `#else` (or equivalent pure guard) so non-ESP32 targets have zero deleted lines and byte-for-byte identical `.o` machine code — eliminating cross-architecture regression risk.
+- **Single-binary variant coverage**: Because Espruino ships one binary per `BOARD=` definition (`ESP32`, `ESP32C3`, `ESP32S3`), verify pin/PSRAM/boot fixes with the **exact same compiled binary** across relevant hardware variants (e.g. non-PSRAM WROOM and 4 MB PSRAM WROVER for `BOARD=ESP32`).
+- **V1 harness safety**: Before requesting any harness reconfiguration, state the **exact PCB silkscreen jumper labels** and wait for explicit operator confirmation.
+- **Upstream issue/PR readiness**: Draft issues and PRs under `investigations/<area>/<topic>/issue-draft.md` (with plain-language root cause, exact ESP-IDF/Espruino citations, standalone Web IDE reproducer, minimal diff, clean flash/RAM deltas, and before/after hardware evidence). Always wait for explicit user approval before pushing firmware branches or opening GitHub issues/PRs.

@@ -28,10 +28,12 @@ Smallest coherent change aligned with Espruino conventions.
 
 ## Qualification & Evidence
 
+- Issue / PR draft: `issue-draft.md`
 - Baseline failure evidence: `results/...`
 - Upstream checks in `../Espruino`:
   - [ ] `scripts/check_code_patterns.py` clean on modified files
-  - [ ] Clean-build flash/RAM size delta recorded (before vs. after)
+  - [ ] Clean-build flash, IRAM, and `freeHeap` delta recorded (before vs. after; test 0-IRAM if touching critical paths)
+  - [ ] Non-ESP32 object-code identity (`size` + `objdump -d`) checked *(if shared `src/` modified)*
   - [ ] Linux `bin/espruino --test-all` diff checked *(if shared core code modified)*
 - Post-fix verification across targets:
   - [ ] `ESP32` (clean build + hardware)
