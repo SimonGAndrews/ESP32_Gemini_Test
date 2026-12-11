@@ -96,6 +96,9 @@ var T = (function () {
       var fn = cleanups.pop();
       safe(fn);
     }
+    safe(function () {
+      if (typeof BENCH_SECRETS !== "undefined") delete global.BENCH_SECRETS;
+    });
     metric("checks_total", total);
     metric("checks_passed", passed);
     metric("checks_failed", failed);

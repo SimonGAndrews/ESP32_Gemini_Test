@@ -23,6 +23,7 @@ from .transport import ReplSession, TransportError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_PRELUDE = REPO_ROOT / "tests" / "lib" / "prelude.js"
+DEFAULT_SECRETS = REPO_ROOT / "bench" / "local_secrets.json"
 
 _META_RE = re.compile(r"^\s*//\s*@([a-zA-Z0-9_-]+)\s*:\s*(.+?)\s*$")
 
@@ -255,17 +256,43 @@ def resolve_target_config_path(target_or_path: str) -> Path:
     )
 
 
+def load_secrets(secrets_path: Path) -> dict:
+    """Load local secrets JSON and verify its root is a JSON object."""
+    data = json.loads(secrets_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{secrets_path}: secrets file must be a JSON object")
+    return data
+
+
+def _has_valid_wifi_secrets(secrets: dict | None) -> bool:
+    if not isinstance(secrets, dict):
+        return False
+    wifi = secrets.get("wifi")
+    if not isinstance(wifi, dict):
+        return False
+    ssid = wifi.get("ssid")
+    password = wifi.get("password")
+    if not isinstance(ssid, str) or not ssid or "REPLACE_WITH" in ssid:
+        return False
+    if not isinstance(password, str) or not password or "REPLACE_WITH" in password:
+        return False
+    return True
+
+
 def active_capabilities(
     identity: BoardIdentity,
     target_mode: TargetModeConfig | None,
+    secrets: dict | None = None,
 ) -> set[str]:
-    """Compute effective capabilities from board probe + active target mode."""
+    """Compute effective capabilities from board probe, target mode, and secrets."""
     caps: set[str] = {"bare"}
     for cap, enabled in identity.capabilities.items():
         if enabled:
             caps.add(cap)
     if target_mode is not None:
         caps.update(target_mode.capabilities)
+    if _has_valid_wifi_secrets(secrets):
+        caps.add("wifi_secrets")
     return caps
 
 
@@ -326,6 +353,7 @@ def run_suite_on_session(
     prelude_path: Path = DEFAULT_PRELUDE,
     target_mode: TargetModeConfig | None = None,
     expected: BoardExpectation | None = None,
+    secrets: dict | None = None,
     upload_override: str | None = None,
     reset_override: str | None = None,
     reboot_method: str = "soft",
@@ -352,7 +380,7 @@ def run_suite_on_session(
                 f"{list(target_mode.board_ids)}, got {identity.board!r}"
             )
 
-    avail_caps = active_capabilities(identity, target_mode)
+    avail_caps = active_capabilities(identity, target_mode, secrets=secrets)
     target_payload = target_mode.to_bench_payload() if target_mode else None
 
     results: list[TestCaseOutcome] = []
@@ -382,6 +410,7 @@ def run_suite_on_session(
 
         try:
             if needs_resync:
+                session.reopen()
                 session.sync()
                 needs_resync = False
 
@@ -389,6 +418,9 @@ def run_suite_on_session(
                 session.reboot(method=reboot_method)
             elif reset_mode == "soft":
                 session.soft_reset()
+
+            if secrets is not None and "wifi_secrets" in spec.requires:
+                session.inject_json_global("BENCH_SECRETS", secrets)
 
             script = bundle_test(
                 test_path=spec.path,

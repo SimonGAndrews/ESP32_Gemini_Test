@@ -42,7 +42,7 @@ Every authoritative hardware run should capture:
 
 ## ESP-IDF 5 Build, Flash & Host Commands (`../Espruino`)
 
-Always source `esp-idf-5/esp-idf/export.sh` and run `make clean` whenever switching `BOARD=` targets (`gen/platform_config.h` is not rebuilt otherwise). Do **not** use `git worktree` in `../Espruino`, and leave unrelated WIP branches untouched.
+Always source `esp-idf-5/esp-idf/export.sh`, build from a named local branch in `../Espruino` (never from a detached `HEAD`), and run `make clean` whenever switching `BOARD=` targets (`gen/platform_config.h` is not rebuilt otherwise). Do **not** use `git worktree` in `../Espruino`, and leave unrelated WIP branches untouched.
 
 ```bash
 # 1. Clean-build release firmware for ESP32 / ESP32C3 / ESP32S3

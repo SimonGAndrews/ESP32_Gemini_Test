@@ -190,6 +190,84 @@ class SuiteAndReportTests(unittest.TestCase):
         self.assertEqual(c3_ow.pins["ONEWIRE_DQ"], "D0")
         self.assertIn("ONEWIRE_DQ", c3_ow.selectors)
 
+    def test_wifi_secrets_capability_skip_and_echo_free_injection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prelude = root / "prelude.js"
+            prelude.write_text("var T = {};\n", encoding="utf-8")
+
+            t_wifi = root / "01_wifi.js"
+            t_wifi.write_text(
+                "// @requires: wifi, wifi_secrets\n// @timeout: 5\nRUN_WIFI();\n",
+                encoding="utf-8",
+            )
+
+            def handler(stream: FakeEspruinoStream, data: bytes) -> None:
+                text = data.decode("utf-8", "replace")
+                if text.endswith("\x03\n") or "reset();" in text:
+                    stream.feed("\r\n>")
+                elif "__ESPR_JSON_" in text:
+                    m = re.search(r"(__ESPR_JSON_\d+__=)", text)
+                    assert m is not None
+                    if "BENCH_SECRETS" in text:
+                        stream.feed(f"{m.group(1)}true\r\n>")
+                    else:
+                        probe = {
+                            "board": "ESP32S3",
+                            "version": "2v29.599",
+                            "git_commit": "7ddcb2388",
+                            "jsvars_free": 3943,
+                            "jsvars_total": 4095,
+                            "free_heap": 97312,
+                            "capabilities": {"wifi": True, "ble": True},
+                        }
+                        stream.feed(f"{m.group(1)}{json.dumps(probe)}\r\n>")
+                elif "RUN_WIFI();" in text:
+                    stream.feed("TEST=01_wifi\r\nPASS ok\r\nDONE=PASS\r\n>")
+
+            specs = discover_tests([t_wifi])
+
+            # 1. Without secrets, test requiring wifi_secrets is SKIPped.
+            fake_no_sec = FakeEspruinoStream(handler=handler)
+            sess_no_sec = ReplSession(stream=fake_no_sec, line_pace_s=0.0, drain_s=0.01)
+            out_skip = run_suite_on_session(
+                sess_no_sec,
+                "/dev/serial/by-path/fake",
+                specs,
+                prelude_path=prelude,
+                secrets=None,
+            )
+            self.assertEqual(out_skip.results[0].status, "SKIP")
+            self.assertIn("wifi_secrets", out_skip.results[0].reason)
+
+            # 2. With valid secrets, BENCH_SECRETS is injected via \x10 and never stored in reports.
+            secrets = {
+                "wifi": {
+                    "ssid": "SecretBenchSSID",
+                    "password": "SuperSecretPassword123",
+                    "wrong_password": "wrong_password",
+                }
+            }
+            fake_sec = FakeEspruinoStream(handler=handler)
+            sess_sec = ReplSession(stream=fake_sec, line_pace_s=0.0, drain_s=0.01)
+            out_pass = run_suite_on_session(
+                sess_sec,
+                "/dev/serial/by-path/fake",
+                specs,
+                prelude_path=prelude,
+                secrets=secrets,
+            )
+            self.assertEqual(out_pass.results[0].status, "PASS")
+            secret_writes = [w for w in fake_sec.tx_log if b"BENCH_SECRETS" in w]
+            self.assertEqual(len(secret_writes), 1)
+            self.assertTrue(secret_writes[0].startswith(b"\x10"))
+
+            dumped_json = json.dumps(out_pass.to_dict())
+            dumped_md = render_markdown_report(out_pass)
+            for secret_val in ("SecretBenchSSID", "SuperSecretPassword123"):
+                self.assertNotIn(secret_val, dumped_json)
+                self.assertNotIn(secret_val, dumped_md)
+
 
 if __name__ == "__main__":
     unittest.main()

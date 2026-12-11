@@ -157,6 +157,20 @@ class ReplSession:
             self._stream = None
         self._rx_buf = ""
 
+    def reopen(self, timeout: float = 8.0) -> None:
+        """Close and reopen an owned serial port after a panic or USB re-enumeration."""
+        if not (self.port and self._owns_stream):
+            return
+        self.close()
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and not Path(self.port).exists():
+            time.sleep(0.1)
+        if not Path(self.port).exists():
+            raise TransportError(f"serial path {self.port} did not reappear after reset")
+        time.sleep(0.3)
+        self.open()
+        time.sleep(1.2)
+
     def _write_bytes(self, data: bytes) -> None:
         try:
             self.stream.write(data)
@@ -546,6 +560,7 @@ class ReplSession:
                 else None
             )
 
+            usb_gone_since: float | None = None
             while not capture.completed:
                 now = time.monotonic()
                 active_deadline = (
@@ -561,8 +576,14 @@ class ReplSession:
                             capture.timed_out = True
                     break
 
-                chunk = self._read_chunk()
+                try:
+                    chunk = self._read_chunk()
+                except TransportError as exc:
+                    capture.panicked = True
+                    capture.panic_lines.append(f"serial disconnected during run ({exc})")
+                    break
                 if chunk:
+                    usb_gone_since = None
                     self._rx_buf += chunk
                     for line in self._pop_complete_lines():
                         self._record_line(line, capture, on_line)
@@ -572,6 +593,17 @@ class ReplSession:
                             capture.completed = True
                             break
                 else:
+                    if self.port and self._owns_stream and not Path(self.port).exists():
+                        if usb_gone_since is None:
+                            usb_gone_since = now
+                        elif now - usb_gone_since >= 0.3:
+                            capture.panicked = True
+                            capture.panic_lines.append(
+                                "USB serial device disappeared (unexpected chip reset/panic)"
+                            )
+                            break
+                    else:
+                        usb_gone_since = None
                     time.sleep(0.01)
 
             # Drain any trailing line fragments briefly after clean completion.

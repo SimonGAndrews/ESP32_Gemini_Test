@@ -22,8 +22,10 @@ from .board import (
 from .bundle import bundle_test
 from .orchestrator import (
     DEFAULT_PRELUDE,
+    DEFAULT_SECRETS,
     REPO_ROOT,
     discover_tests,
+    load_secrets,
     load_target_mode,
     resolve_target_config_path,
     run_suite_on_session,
@@ -59,6 +61,19 @@ def _resolve_single_port(explicit_port: str | None) -> str:
     raise BoardConfigError(
         f"multiple serial ports discovered ({joined}); pass --port explicitly"
     )
+
+
+def _resolve_secrets(secrets_arg: str | None) -> dict | None:
+    if secrets_arg == "none":
+        return None
+    if secrets_arg is not None:
+        path = Path(secrets_arg)
+        if not path.is_file():
+            raise ValueError(f"secrets file not found: {path}")
+        return load_secrets(path)
+    if DEFAULT_SECRETS.is_file():
+        return load_secrets(DEFAULT_SECRETS)
+    return None
 
 
 def _add_expectation_args(parser: argparse.ArgumentParser) -> None:
@@ -197,6 +212,12 @@ def _cmd_run(args: argparse.Namespace) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 2
 
+    try:
+        secrets = _resolve_secrets(args.secrets)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
     if is_raw:
         payload = script_path.read_text(encoding="utf-8")
     else:
@@ -238,6 +259,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
                     print(f"error: {item}", file=sys.stderr)
                 return 2
 
+            if secrets is not None and not is_raw:
+                session.inject_json_global("BENCH_SECRETS", secrets)
+
             capture = session.run_script(
                 payload,
                 timeout=timeout,
@@ -251,6 +275,12 @@ def _cmd_run(args: argparse.Namespace) -> int:
         return 2
 
     parsed = parse_output(capture.raw_text)
+    try:
+        secrets = _resolve_secrets(args.secrets)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
     if is_raw:
         ok = capture.completed and not capture.panicked and not capture.timed_out
         if parsed.failed_count > 0 or (
@@ -341,6 +371,12 @@ def _cmd_suite(args: argparse.Namespace) -> int:
         print(f"error: prelude file not found: {prelude_path}", file=sys.stderr)
         return 2
 
+    try:
+        secrets = _resolve_secrets(args.secrets)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
     expected = BoardExpectation(
         board=args.expect_board,
         version=args.expect_version,
@@ -371,6 +407,7 @@ def _cmd_suite(args: argparse.Namespace) -> int:
                 prelude_path=prelude_path,
                 target_mode=target_mode,
                 expected=expected,
+                secrets=secrets,
                 upload_override=args.upload,
                 reset_override=args.reset,
                 reboot_method=args.reboot_method,
@@ -550,6 +587,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run_p.add_argument("--quiet", action="store_true", help="Suppress live serial streaming.")
     run_p.add_argument("--json-out", help="Write structured run evidence JSON to this path.")
+    run_p.add_argument(
+        "--secrets",
+        help="Path to local secrets JSON (auto-loads bench/local_secrets.json when present; pass 'none' to disable).",
+    )
     _add_expectation_args(run_p)
     run_p.set_defaults(func=_cmd_run)
 
@@ -611,6 +652,10 @@ def build_parser() -> argparse.ArgumentParser:
     suite_p.add_argument("--json-out", help="Write structured suite JSON evidence to this path.")
     suite_p.add_argument("--md-out", help="Write Markdown provenance summary to this path.")
     suite_p.add_argument("--title", help="Custom heading for Markdown report.")
+    suite_p.add_argument(
+        "--secrets",
+        help="Path to local secrets JSON (auto-loads bench/local_secrets.json when present; pass 'none' to disable).",
+    )
     _add_expectation_args(suite_p)
     suite_p.set_defaults(func=_cmd_suite)
 
