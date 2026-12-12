@@ -15,7 +15,8 @@ Follow upstream [`../Espruino/AGENTS.md`](../../Espruino/AGENTS.md) and [`../Esp
 1. **Sync baseline**: Confirm `../Espruino` `master` matches `upstream/master` and record its commit SHA.
 2. **Reproduce on physical hardware**: Flash unmodified `upstream/master` onto the target board and create a **minimal, plain Web IDE reproducer** under `investigations/<area>/<topic>/repros/`.
 3. **Isolate root cause**: Analyze `../Espruino` source, document findings in `investigations/<area>/<topic>/README.md`, and keep scope to one confirmed defect per issue/PR.
-4. **Implement minimal fix**: Create a clean feature/fix branch from `upstream/master` in `../Espruino`.
+4. **Implement minimal fix**: Create a clean feature/fix branch from `upstream/master` in `../Espruino`, keeping changes uncommitted in the working tree until built, tested, and verified.
+   - Identify core (`src/`, shared `libs/`) vs. target (`targets/esp32/`, `libs/*/esp32/`, `boards/ESP32*.py`) scope before modifying any shared core file, and discuss target-only alternatives and pros/cons with the user first.
    - Avoid static variables, code duplication, and unnecessary abstraction (flash and RAM are scarce across Espruino targets).
    - Never hold raw pointers to unlocked `JsVar`s across anything that can allocate, run JS, GC, or call `E.defrag()`; account for flat, multi-block, and native/flash (`Storage.read`) string layouts when touching core/string/lexer code.
 5. **Check code patterns & measure size**:
@@ -28,7 +29,7 @@ Follow upstream [`../Espruino/AGENTS.md`](../../Espruino/AGENTS.md) and [`../Esp
    - Run relevant regression tests in `tests/` (including overlap, reset, and heap-stability checks where applicable).
    - When touching shared `targets/esp32/` code, clean-build and validate across available ESP32-family targets (`ESP32`, `ESP32C3`, `ESP32S3`, etc.).
 7. **Record evidence**: Save structured provenance, size deltas, and run summaries under `results/`.
-8. **Submit upstream**: Draft concise issue/PR text (referencing the minimal Web IDE reproducer, flash-size delta, and hardware evidence), push the branch to `SimonGAndrews/Espruino`, and open a PR against `espruino/Espruino`.
+8. **Commit & submit upstream**: Only commit changes in `../Espruino` after verification/testing is complete and with explicit user approval. Then draft concise issue/PR text (referencing the minimal Web IDE reproducer, flash-size delta, and hardware evidence), push the branch to `SimonGAndrews/Espruino`, and open a PR against `espruino/Espruino` when instructed.
 
 ## Provenance Checklist for Hardware Runs
 
@@ -42,7 +43,7 @@ Every authoritative hardware run should capture:
 
 ## ESP-IDF 5 Build, Flash & Host Commands (`../Espruino`)
 
-Always source `esp-idf-5/esp-idf/export.sh`, build from a named local branch in `../Espruino` (never from a detached `HEAD`), and run `make clean` whenever switching `BOARD=` targets (`gen/platform_config.h` is not rebuilt otherwise). Do **not** use `git worktree` in `../Espruino`, and leave unrelated WIP branches untouched.
+Always source `esp-idf-5/esp-idf/export.sh`, build from a named local branch in `../Espruino` (never from a detached `HEAD`), keep firmware changes uncommitted until verified/tested and approved by the user, and run `make clean` whenever switching `BOARD=` targets (`gen/platform_config.h` is not rebuilt otherwise). Do **not** use `git worktree` in `../Espruino`, and leave unrelated WIP branches untouched.
 
 ```bash
 # 1. Clean-build release firmware for ESP32 / ESP32C3 / ESP32S3
